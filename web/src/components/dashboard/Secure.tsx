@@ -381,6 +381,115 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
   );
 }
 
+function AccountCheckCard() {
+  const [email, setEmail] = useState("");
+  const [recoveryCode, setRecoveryCode] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<{
+    lock_status: string;
+    lock_reason: string | null;
+    recovery_code_status: string;
+    recovery_code_reason: string | null;
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onCheck(e: React.FormEvent) {
+    e.preventDefault();
+    setLoading(true);
+    setResult(null);
+    setError(null);
+    try {
+      const res = await fetch("/api/secure/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ email, recovery_code: recoveryCode }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(data?.detail || "Check failed.");
+      } else {
+        setResult(data);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Check failed.");
+    }
+    setLoading(false);
+  }
+
+  return (
+    <div className="rounded-2xl border border-border bg-card/60 p-6 backdrop-blur">
+      <div className="flex items-center gap-3">
+        <div className="grid h-10 w-10 place-items-center rounded-lg bg-gradient-to-br from-[--primary]/20 to-[--accent]/10 text-[--accent]">
+          <ShieldCheck className="h-5 w-5" />
+        </div>
+        <div>
+          <h2 className="font-display text-lg font-semibold">Read-Only Account Check</h2>
+          <p className="text-sm text-muted-foreground">
+            Checks Microsoft lock status and validates the recovery code without changing anything.
+          </p>
+        </div>
+      </div>
+
+      <form onSubmit={onCheck} className="mt-5 grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+        <div className="space-y-2">
+          <label className="block text-sm font-medium">Email</label>
+          <input
+            type="email"
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+            placeholder="account@outlook.com"
+            className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+            required
+          />
+        </div>
+        <div className="space-y-2">
+          <label className="block text-sm font-medium">Recovery Code</label>
+          <input
+            type="text"
+            value={recoveryCode}
+            onChange={e => setRecoveryCode(e.target.value)}
+            placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
+            className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+            required
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={loading}
+          className="inline-flex h-[42px] items-center justify-center gap-2 rounded-lg border border-border bg-background/60 px-5 text-sm font-medium transition hover:bg-card disabled:opacity-60"
+        >
+          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+          {loading ? "Checking…" : "Check"}
+        </button>
+      </form>
+
+      {error && (
+        <div className="mt-4 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive-foreground">
+          {error}
+        </div>
+      )}
+
+      {result && (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className={`rounded-lg border px-4 py-3 text-sm ${result.locked ? "border-destructive/40 bg-destructive/10" : result.lock_status === "clear" ? "border-[--accent]/40 bg-[--accent]/10" : "border-border bg-background/40"}`}>
+            <p className="font-medium">
+              Lock check: {result.locked ? "Locked" : result.lock_status === "clear" ? "Not locked" : "Unknown"}
+            </p>
+            {result.lock_reason && <p className="mt-1 text-xs text-muted-foreground">{result.lock_reason}</p>}
+            {result.lock_status === "unknown" && <p className="mt-1 text-xs text-muted-foreground">Lock-check API was unavailable; result is inconclusive.</p>}
+          </div>
+          <div className={`rounded-lg border px-4 py-3 text-sm ${result.recovery_code_status === "ok" ? "border-[--accent]/40 bg-[--accent]/10" : result.recovery_code_status === "bad" ? "border-destructive/40 bg-destructive/10" : "border-border bg-background/40"}`}>
+            <p className="font-medium">
+              Recovery code: {result.recovery_code_status === "ok" ? "Valid" : result.recovery_code_status === "bad" ? "Invalid" : "Inconclusive"}
+            </p>
+            {result.recovery_code_reason && <p className="mt-1 text-xs text-muted-foreground">{result.recovery_code_reason}</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Secure() {
   const [selected, setSelected] = useState<Method | null>(null);
   const current = methods.find((m) => m.id === selected);
@@ -393,7 +502,8 @@ export function Secure() {
       </div>
 
       {!current ? (
-        <div className="grid min-h-0 flex-1 gap-4 grid-cols-1 sm:grid-cols-[1fr_1fr] content-start">
+        <>
+          <div className="grid min-h-0 gap-4 grid-cols-1 sm:grid-cols-[1fr_1fr] content-start">
           {methods.map((m, i) => (
             <button
               key={m.id}
@@ -424,7 +534,9 @@ export function Secure() {
               </div>
             </button>
           ))}
-        </div>
+          </div>
+          <AccountCheckCard />
+        </>
       ) : (
         <SecureForm method={current} onBack={() => setSelected(null)} />
       )}

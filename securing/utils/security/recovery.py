@@ -538,6 +538,8 @@ def _verify_recovery_code_cloudscraper_sync(
 async def check_recovery_code_valid(
     email: str,
     recovery_code: str,
+    *,
+    proxy_line: str | None = None,
 ) -> tuple[str, str | None]:
     """Read-only RC check for hold/pullback. Does not change credentials.
 
@@ -549,7 +551,7 @@ async def check_recovery_code_valid(
         _verify_recovery_code_cloudscraper_sync,
         (email or "").strip(),
         (recovery_code or "").strip(),
-        microsoft_proxy_url(),
+        microsoft_proxy_url(email=email, proxy_line=proxy_line),
     )
     return status, reason
 

@@ -23,6 +23,10 @@ class RecoveryFlowRequest(BaseModel):
 class OtpSubmitRequest(BaseModel):
     code: str
 
+class AccountCheckRequest(BaseModel):
+    email: str
+    recovery_code: str
+
 class ProxySettingsRequest(BaseModel):
     enabled: bool
     rotate_ssid: bool = True

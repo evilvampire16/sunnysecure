@@ -4,10 +4,14 @@ from web.models import (
     RecoveryRequest,
     RecoveryFlowRequest,
     OtpSubmitRequest,
+    AccountCheckRequest,
     PasswordRequest,
     BulkRequest,
 )
 from securing.recovery_secure import recovery_secure
+from securing.auth.check_locked import check_locked
+from securing.auth.account_status import lock_reason_from_check_api
+from securing.utils.security.recovery import check_recovery_code_valid
 from securing.utils.proxy import validate_proxy_line
 import asyncio
 import time
@@ -88,6 +92,32 @@ def _flow_response(flow_id: str, state: dict) -> dict:
     mc = result.get("minecraft") if isinstance(result, dict) else None
     mc_name = mc.get("name") if isinstance(mc, dict) else None
     return {"status": "done", "ok": True, "mc_name": mc_name}
+
+
+@router.post("/api/secure/check")
+async def check_account_readonly(body: AccountCheckRequest, user: str = Depends(require_auth)):
+    email = (body.email or "").strip()
+    recovery_code = (body.recovery_code or "").strip()
+    if not email or "@" not in email:
+        raise HTTPException(400, "Valid email is required.")
+    if not recovery_code:
+        raise HTTPException(400, "Recovery code is required.")
+
+    lock_info = await check_locked(email)
+    lock_reason = lock_reason_from_check_api(lock_info)
+    lock_status = "locked" if lock_reason else ("clear" if lock_info is not None else "unknown")
+
+    rc_status, rc_reason = await check_recovery_code_valid(email, recovery_code)
+
+    return {
+        "email": email,
+        "locked": bool(lock_reason),
+        "lock_status": lock_status,
+        "lock_reason": lock_reason,
+        "recovery_code_status": rc_status,
+        "recovery_code_ok": rc_status == "ok",
+        "recovery_code_reason": rc_reason,
+    }
 
 
 @router.post("/api/secure/recovery-flow")
