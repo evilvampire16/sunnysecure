@@ -115,8 +115,15 @@ def _step(msg: str) -> None:
     logging.info(msg)
 
 
-async def startSecuringAccount(session: httpx.AsyncClient, email, device = None, code = None, recovery = True, ppft = None, rextra= None, command = False, embed_verify: bool = False, primary_alias: str | None = None):
+async def startSecuringAccount(session: httpx.AsyncClient, email, device = None, code = None, recovery = True, ppft = None, rextra= None, command = False, embed_verify: bool = False, primary_alias: str | None = None, on_progress=None):
     # Handles the data to be displayed in embeds to discord
+
+    def _progress(message: str) -> None:
+        if on_progress is not None:
+            try:
+                on_progress(message)
+            except Exception:
+                logging.exception("startSecuringAccount progress callback failed")
 
     account = {
         "microsoft": {
@@ -168,6 +175,7 @@ async def startSecuringAccount(session: httpx.AsyncClient, email, device = None,
         return await get_msaauth(s, email, device, live, code, ppft)
 
     try:
+        _progress("Logging in to the Microsoft account…")
         msaauth, session = await run_with_proxy_retry(
             session,
             _login,
@@ -250,6 +258,7 @@ async def startSecuringAccount(session: httpx.AsyncClient, email, device = None,
             last_secure_exc: BaseException | None = None
             for secure_try in range(1, secure_attempts + 1):
                 try:
+                    _progress("Securing account settings (Minecraft check, proofs, aliases, password)…")
                     account = await secure(
                         session=session,
                         recovery=recovery,
@@ -257,6 +266,7 @@ async def startSecuringAccount(session: httpx.AsyncClient, email, device = None,
                         command=command,
                         embed_verify=embed_verify,
                         requested_primary_alias=primary_alias,
+                        on_progress=on_progress,
                     )
                     last_secure_exc = None
                     break

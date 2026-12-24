@@ -80,37 +80,56 @@ def _prune_flows() -> None:
         _FLOWS.pop(fid, None)
 
 
-def _flow_response(flow_id: str, state: dict) -> dict:
+def _flow_response(current_flow_id: str, state: dict) -> dict:
+    steps = list(state.get("steps") or [])
+    step = state.get("step") or ""
+    credentials = state.get("credentials")
     fut = state.get("otp_future")
     if fut is not None and not fut.done():
         return {
             "status": "otp_required",
-            "flow_id": flow_id,
+            "flow_id": current_flow_id,
             "email": state.get("otp_email"),
+            "step": step,
+            "steps": steps,
+            "credentials": credentials,
         }
 
     task = state.get("task")
     if task is not None and not task.done():
-        return {"status": "pending", "flow_id": flow_id}
+        return {
+            "status": "pending",
+            "flow_id": current_flow_id,
+            "step": step,
+            "steps": steps,
+            "credentials": credentials,
+        }
 
     err = state.get("error")
     result = state.get("result")
     if err:
-        return {"status": "done", "ok": False, "detail": err}
+        return {"status": "done", "ok": False, "detail": err, "step": step, "steps": steps, "credentials": credentials}
 
     if result == "invalid":
-        return {"status": "done", "ok": False, "detail": "Invalid Recovery Code"}
+        return {"status": "done", "ok": False, "detail": "Invalid Recovery Code", "step": step, "steps": steps, "credentials": credentials}
 
     if isinstance(result, dict) and result.get("failed"):
         detail = result.get("reason") or result.get("error") or "Failed to secure account."
-        return {"status": "done", "ok": False, "detail": detail}
+        return {"status": "done", "ok": False, "detail": detail, "step": step, "steps": steps, "credentials": credentials}
 
     if not result:
-        return {"status": "done", "ok": False, "detail": "Failed to secure account."}
+        return {"status": "done", "ok": False, "detail": "Failed to secure account.", "step": step, "steps": steps, "credentials": credentials}
 
     mc = result.get("minecraft") if isinstance(result, dict) else None
     mc_name = mc.get("name") if isinstance(mc, dict) else None
-    return {"status": "done", "ok": True, "mc_name": mc_name}
+    return {
+        "status": "done",
+        "ok": True,
+        "mc_name": mc_name,
+        "step": step,
+        "steps": steps,
+        "credentials": credentials,
+    }
 
 
 @router.post("/api/secure/check")
@@ -172,8 +191,24 @@ async def secure_recovery_flow(body: RecoveryFlowRequest, user: str = Depends(re
         "otp_email": None,
         "result": None,
         "error": None,
+        "step": "Starting secure flow…",
+        "steps": ["Starting secure flow…"],
+        "credentials": None,
     }
     provider = _OtpPrompt(state, security_email) if security_email else None
+
+    async def _on_credentials(creds: dict) -> None:
+        state["credentials"] = creds
+
+    def _progress(message: str) -> None:
+        if not message:
+            return
+        state["step"] = message
+        steps = state.setdefault("steps", [])
+        if not steps or steps[-1] != message:
+            steps.append(message)
+            if len(steps) > 60:
+                del steps[:-60]
 
     async def _runner() -> None:
         try:
@@ -186,9 +221,17 @@ async def secure_recovery_flow(body: RecoveryFlowRequest, user: str = Depends(re
                 proxy=proxy,
                 primary_alias=primary_alias,
                 otp_provider=provider,
+                on_progress=_progress,
+                on_credentials=_on_credentials,
             )
         except Exception as exc:
             state["error"] = f"{exc.__class__.__name__}: {exc}"
+        finally:
+            if state.get("step"):
+                steps = state.setdefault("steps", [])
+                final = "Finished" if not state.get("error") else "Failed"
+                if not steps or steps[-1] != final:
+                    steps.append(final)
 
     state["task"] = asyncio.create_task(_runner())
     _FLOWS[flow_id] = state
@@ -199,7 +242,7 @@ async def secure_recovery_flow(body: RecoveryFlowRequest, user: str = Depends(re
 async def get_recovery_flow(flow_id: str, user: str = Depends(require_auth)):
     state = _FLOWS.get(flow_id)
     if not state:
-        raise HTTPException(404, "Securing flow not found or expired.")
+        raise HTTPException(404, "Securing flow not found or expired (the API may have restarted). Check the Accounts/logs before retrying.")
     return _flow_response(flow_id, state)
 
 

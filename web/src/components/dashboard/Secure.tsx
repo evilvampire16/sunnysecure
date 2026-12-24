@@ -1,5 +1,5 @@
 import { useState, useContext, useEffect, useRef } from "react";
-import { KeyRound, Fingerprint, Layers, FileKey, ShieldCheck, ArrowLeft, Loader2, ChevronRight, Eye, EyeOff } from "lucide-react";
+import { KeyRound, Fingerprint, Layers, FileKey, ShieldCheck, ArrowLeft, Loader2, ChevronRight, Eye, EyeOff, Check } from "lucide-react";
 import { toast } from "sonner";
 import { NotificationContext, authHeaders } from "./context";
 
@@ -58,6 +58,13 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
   const [otpEmail, setOtpEmail] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [otpSubmitting, setOtpSubmitting] = useState(false);
+  const [steps, setSteps] = useState<string[]>([]);
+  const [currentStep, setCurrentStep] = useState("");
+  const [earlyCreds, setEarlyCreds] = useState<{
+    security_email?: string;
+    password?: string;
+    recovery_code?: string;
+  } | null>(null);
   const toastIdRef = useRef<string | number | undefined>(undefined);
 
   useEffect(() => {
@@ -108,6 +115,9 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
           return;
         }
         const data = await res.json();
+        if (Array.isArray(data.steps)) setSteps(data.steps);
+        if (data.step) setCurrentStep(data.step);
+        if (data.credentials) setEarlyCreds(data.credentials);
         if (data.status === "otp_required") {
           setOtpEmail(data.email || "");
           setOtpRequired(true);
@@ -148,6 +158,9 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
     });
 
     if (method.id === "recovery") {
+      setSteps(["Starting secure flow…"]);
+      setCurrentStep("Starting secure flow…");
+      setEarlyCreds(null);
       const body = {
         email,
         recovery_code: secret,
@@ -398,6 +411,36 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
           </button>
         </div>
       </form>
+
+      {(loading || steps.length > 0) && (
+        <div className="mt-5 rounded-xl border border-border bg-background/40 p-4">
+          <p className="text-sm font-medium">Progress</p>
+          <ol className="mt-3 space-y-2 text-sm">
+            {(steps.length ? steps : [currentStep || "Starting secure flow…"]).map((stepText, i, arr) => {
+              const active = i === arr.length - 1 && (loading || otpRequired);
+              return (
+                <li key={`${i}-${stepText}`} className="flex items-start gap-2">
+                  {active
+                    ? <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[--primary]" />
+                    : <Check className="mt-0.5 h-4 w-4 shrink-0 text-[--accent]" />}
+                  <span className={active ? "text-foreground" : "text-muted-foreground"}>{stepText}</span>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+
+      {earlyCreds && (
+        <div className="mt-5 space-y-2 rounded-xl border border-[--accent]/40 bg-[--accent]/10 p-4">
+          <p className="text-sm font-medium">Credentials ready — save these now (securing continues…)</p>
+          <div className="space-y-1 break-all font-mono text-xs">
+            <div><span className="text-muted-foreground">Security Email: </span>{earlyCreds.security_email || "—"}</div>
+            <div><span className="text-muted-foreground">Password: </span>{earlyCreds.password || "—"}</div>
+            <div><span className="text-muted-foreground">Recovery Code: </span>{earlyCreds.recovery_code || "—"}</div>
+          </div>
+        </div>
+      )}
 
       {otpRequired && (
         <div className="mt-5 space-y-3 rounded-xl border border-[--primary]/40 bg-[--primary]/10 p-4">

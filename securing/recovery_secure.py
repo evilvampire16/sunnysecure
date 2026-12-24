@@ -68,12 +68,20 @@ async def _secure_after_password_login(
     rextra: dict,
     *,
     elapsed: float = 0.0,
+    on_progress=None,
 ) -> dict:
     """Finish securing using the new password (no OTP).
 
     Used as fallback when security-email OTP does not arrive after RecoverUser.
     On MSAAUTH failure returns failed=True (no further OTP retry from here).
     """
+    def _progress(message: str) -> None:
+        if on_progress is not None:
+            try:
+                on_progress(message)
+            except Exception:
+                logging.exception("progress callback failed")
+    _progress("Logging in with the new password…")
     live = await livedata(session)
     page = await login_pwd(session, email, live["urlPost"], password, live["ppft"])
     logging.info(
@@ -176,12 +184,14 @@ async def _secure_after_password_login(
         },
     }
 
+    _progress("Finishing account security settings…")
     secured = await secure(
         session=session,
         recovery=False,
         account_info=account_info,
         command=True,
         requested_primary_alias=rextra.get("primary_alias"),
+        on_progress=on_progress,
     )
 
     reject = rejection_reason(secured)
@@ -332,7 +342,16 @@ async def recovery_secure(
     primary_alias: str | None = None,
     proxy: str | None = None,
     otp_provider=None,
+    on_progress=None,
 ) -> dict:
+
+    def _progress(message: str) -> None:
+        if on_progress is None:
+            return
+        try:
+            on_progress(message)
+        except Exception:
+            logging.exception("recovery_secure progress callback failed")
 
     if otp_provider is not None:
         from securing.utils.cookies.get_email_code import set_otp_provider
@@ -382,6 +401,7 @@ async def recovery_secure(
 
     match method:
         case "rcode":
+            _progress("Checking Microsoft account lock status…")
             lock_reason = await get_account_lock_reason(email)
             if lock_reason:
                 return _failure_result(
@@ -390,6 +410,7 @@ async def recovery_secure(
                     error=lock_reason,
                 )
 
+            _progress("Preparing new security email and password…")
             sname = uuid.uuid4().hex[:16]
             # Letters+digits, mixed case — no symbols
             if new_password and str(new_password).strip():
@@ -415,6 +436,7 @@ async def recovery_secure(
 
             new_recovery_code = None
             try:
+                _progress("Verifying recovery code and resetting Microsoft credentials…")
                 # Proxy TLS flakes (ConnectError) — retry; after 2 fails mint a new sticky SSID.
                 try:
                     new_recovery_code, session = await run_with_proxy_retry(
@@ -462,6 +484,7 @@ async def recovery_secure(
                         credentials_changed=False,
                     )
 
+                _progress("Recovery succeeded — new recovery code received")
                 print("[+] - Changed password and recovery code")
                 print(f"[+] - New recovery code: {new_recovery_code}")
                 print(f"[+] - Security email: {security_email}")
@@ -479,6 +502,7 @@ async def recovery_secure(
                     },
                 )
 
+                _progress("Reconnecting and verifying the new password…")
                 # Drop the recovery jar — account.live.com + login.live.com leave
                 # duplicate MSCC cookies that crash httpx. Fresh session for OTP login.
                 await close_session(session)
@@ -617,6 +641,7 @@ async def recovery_secure(
                     last_auth_error = None
 
                     for round_i in range(1, max_otp_rounds + 1):
+                        _progress("Requesting Microsoft login code…")
                         info = await send_auth(s, email, security_email)
                         flowtoken, auth_error = _flowtoken_from_auth(info)
                         if auth_error:
@@ -631,6 +656,9 @@ async def recovery_secure(
                                 credentials_changed=True,
                             )
 
+                        _progress(
+                            f"Waiting for OTP code ({otp_timeout_s}s) — enter the code in the dashboard when it arrives"
+                        )
                         since = _time.time()
                         print(
                             f"[~] - Getting email code (OTP round {round_i}/"
@@ -666,6 +694,7 @@ async def recovery_secure(
                     live = await livedata(s)
                     ppft = live["ppft"]
 
+                    _progress("Logging in with email OTP…")
                     return await startSecuringAccount(
                         session=s,
                         email=email,
@@ -676,9 +705,11 @@ async def recovery_secure(
                         rextra=rextra,
                         command=True,
                         primary_alias=primary_alias,
+                        on_progress=on_progress,
                     )
 
                 print("[~] - Logging in via security-email OTP (password is fallback)...")
+                _progress("Logging in via security-email OTP…")
                 await close_session(session)
                 session = _new_session()
 
@@ -769,6 +800,7 @@ async def recovery_secure(
                                             **({"primary_alias": primary_alias} if primary_alias else {}),
                                         },
                                         elapsed=time() - initialTime,
+                                        on_progress=on_progress,
                                     )
 
                                 try:
@@ -833,6 +865,7 @@ async def recovery_secure(
                             login_password,
                             {**rextra, "password": login_password},
                             elapsed=time() - initialTime,
+                            on_progress=on_progress,
                         )
 
                     try:
