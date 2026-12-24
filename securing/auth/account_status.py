@@ -1,7 +1,10 @@
 import json
+import logging
 import re
 
 from securing.auth.check_locked import check_locked
+
+log = logging.getLogger(__name__)
 
 # Keep patterns specific — bare "blocked" matches template strings like
 # strFedInviteBlockedMsg on every normal login page (false positive).
@@ -119,4 +122,9 @@ async def get_account_lock_reason(email: str, login_html: str | None = None) -> 
         return html_reason
 
     api_info = await check_locked(email)
+    if api_info is None:
+        log.warning(
+            "Lock-check API unavailable for %s — continuing without lock verification",
+            email,
+        )
     return lock_reason_from_check_api(api_info)

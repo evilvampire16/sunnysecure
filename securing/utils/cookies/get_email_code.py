@@ -2,6 +2,21 @@ from database.database import DBConnection
 import asyncio
 import re
 import time
+from contextvars import ContextVar
+
+# Optional caller-supplied OTP source (used when the new security email is an
+# external mailbox we cannot read). The provider is an object/duck-type with
+# ``handles(mail) -> bool`` and ``async get_code(mail, timeout) -> str|None``.
+_OTP_PROVIDER: ContextVar[object | None] = ContextVar("otp_provider", default=None)
+
+
+def set_otp_provider(provider: object | None):
+    """Bind an OTP provider to the current task context; returns reset token."""
+    return _OTP_PROVIDER.set(provider)
+
+
+def reset_otp_provider(token) -> None:
+    _OTP_PROVIDER.reset(token)
 
 # Privacy-statement / footer noise that looks like a 6-digit OTP
 _FALSE_OTP = frozenset({"521839", "98052"})
@@ -72,6 +87,10 @@ async def get_email_code(
     that time is considered — avoids consuming a pre-challenge login OTP and
     then waiting forever for a proofs MFA code that never arrives.
     """
+    provider = _OTP_PROVIDER.get()
+    if provider is not None and getattr(provider, "handles", None) and provider.handles(mail):
+        return await provider.get_code(mail, timeout)
+
     deadline = time.monotonic() + timeout
     mail_l = (mail or "").lower().strip()
     since_cutoff = None

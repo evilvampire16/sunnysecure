@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   LayoutDashboard, Users, Inbox, Bot, ShieldCheck, Settings, Lock,
-  ChevronRight, ChevronDown, LogOut, Menu, X, ShoppingCart,
+  ChevronRight, ChevronDown, LogOut, Menu, X, ShoppingCart, Network,
 } from "lucide-react";
 import { clearAuthToken } from "@/lib/auth";
 import type { Tab } from "./context";
@@ -18,6 +18,7 @@ export function Sidebar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void })
     { id: "overview", label: "Overview", icon: LayoutDashboard },
     { id: "emails", label: "Emails", icon: Inbox },
     { id: "secure", label: "Secure", icon: ShieldCheck },
+    { id: "proxy", label: "Proxy", icon: Network },
     { id: "bot", label: "Bot Config", icon: Bot },
     { id: "settings", label: "Settings", icon: Settings },
   ];

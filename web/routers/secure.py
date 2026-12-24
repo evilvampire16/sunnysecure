@@ -1,56 +1,224 @@
 from fastapi import APIRouter, Depends, HTTPException
 from web.config import require_auth
-from web.models import RecoveryRequest, PasswordRequest, BulkRequest
+from web.models import (
+    RecoveryRequest,
+    RecoveryFlowRequest,
+    OtpSubmitRequest,
+    PasswordRequest,
+    BulkRequest,
+)
 from securing.recovery_secure import recovery_secure
+from securing.utils.proxy import validate_proxy_line
+import asyncio
+import time
+import uuid
 
 router = APIRouter()
 
+_FLOWS: dict[str, dict] = {}
+_FLOW_TTL_SECONDS = 3600
+
+
+class _OtpPrompt:
+    """Bridges get_email_code() to an HTTP OTP prompt for external mailboxes."""
+
+    def __init__(self, state: dict, mail: str):
+        self.state = state
+        self.mail = (mail or "").strip().lower()
+
+    def handles(self, mail: str) -> bool:
+        return (mail or "").strip().lower() == self.mail
+
+    async def get_code(self, mail: str, timeout: float) -> str | None:
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future = loop.create_future()
+        self.state["otp_future"] = fut
+        self.state["otp_email"] = mail
+        try:
+            return await asyncio.wait_for(asyncio.shield(fut), timeout)
+        except asyncio.TimeoutError:
+            return None
+        finally:
+            if not fut.done():
+                fut.cancel()
+            if self.state.get("otp_future") is fut:
+                self.state["otp_future"] = None
+
+
+def _prune_flows() -> None:
+    now = time.time()
+    stale = [
+        fid
+        for fid, st in _FLOWS.items()
+        if now - st.get("created", now) > _FLOW_TTL_SECONDS
+        and (st.get("task") is None or st["task"].done())
+    ]
+    for fid in stale:
+        _FLOWS.pop(fid, None)
+
+
+def _flow_response(flow_id: str, state: dict) -> dict:
+    fut = state.get("otp_future")
+    if fut is not None and not fut.done():
+        return {
+            "status": "otp_required",
+            "flow_id": flow_id,
+            "email": state.get("otp_email"),
+        }
+
+    task = state.get("task")
+    if task is not None and not task.done():
+        return {"status": "pending", "flow_id": flow_id}
+
+    err = state.get("error")
+    result = state.get("result")
+    if err:
+        return {"status": "done", "ok": False, "detail": err}
+
+    if result == "invalid":
+        return {"status": "done", "ok": False, "detail": "Invalid Recovery Code"}
+
+    if isinstance(result, dict) and result.get("failed"):
+        detail = result.get("reason") or result.get("error") or "Failed to secure account."
+        return {"status": "done", "ok": False, "detail": detail}
+
+    if not result:
+        return {"status": "done", "ok": False, "detail": "Failed to secure account."}
+
+    mc = result.get("minecraft") if isinstance(result, dict) else None
+    mc_name = mc.get("name") if isinstance(mc, dict) else None
+    return {"status": "done", "ok": True, "mc_name": mc_name}
+
+
+@router.post("/api/secure/recovery-flow")
+async def secure_recovery_flow(body: RecoveryFlowRequest, user: str = Depends(require_auth)):
+    email = (body.email or "").strip()
+    recovery_code = (body.recovery_code or "").strip()
+    if not email or not recovery_code:
+        raise HTTPException(400, "Email and recovery code are required.")
+
+    proxy = (body.proxy or "").strip() or None
+    if proxy and not validate_proxy_line(proxy):
+        raise HTTPException(400, "Invalid proxy format (need host:port:user:pass).")
+
+    security_email = (body.security_email or "").strip() or None
+    if security_email and ("@" not in security_email or " " in security_email):
+        raise HTTPException(400, "Invalid security email.")
+
+    new_password = (body.new_password or "").strip() or None
+    if new_password and len(new_password) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters.")
+
+    _prune_flows()
+    flow_id = uuid.uuid4().hex
+    state: dict = {
+        "created": time.time(),
+        "otp_future": None,
+        "otp_email": None,
+        "result": None,
+        "error": None,
+    }
+    provider = _OtpPrompt(state, security_email) if security_email else None
+
+    async def _runner() -> None:
+        try:
+            state["result"] = await recovery_secure(
+                email,
+                "rcode",
+                {"recovery_code": recovery_code},
+                security_email=security_email,
+                new_password=new_password,
+                proxy=proxy,
+                otp_provider=provider,
+            )
+        except Exception as exc:
+            state["error"] = f"{exc.__class__.__name__}: {exc}"
+
+    state["task"] = asyncio.create_task(_runner())
+    _FLOWS[flow_id] = state
+    return {"status": "pending", "flow_id": flow_id}
+
+
+@router.get("/api/secure/recovery-flow/{flow_id}")
+async def get_recovery_flow(flow_id: str, user: str = Depends(require_auth)):
+    state = _FLOWS.get(flow_id)
+    if not state:
+        raise HTTPException(404, "Securing flow not found or expired.")
+    return _flow_response(flow_id, state)
+
+
+@router.post("/api/secure/recovery-flow/{flow_id}/otp")
+async def submit_recovery_flow_otp(
+    flow_id: str,
+    body: OtpSubmitRequest,
+    user: str = Depends(require_auth),
+):
+    state = _FLOWS.get(flow_id)
+    if not state:
+        raise HTTPException(404, "Securing flow not found or expired.")
+
+    code = (body.code or "").strip()
+    if not code:
+        raise HTTPException(400, "OTP code is required.")
+
+    fut = state.get("otp_future")
+    if fut is None or fut.done():
+        raise HTTPException(409, "No OTP prompt is currently waiting.")
+    fut.set_result(code)
+    return {"ok": True}
+
+
 @router.post("/api/secure/recovery")
 async def secure_recovery(body: RecoveryRequest, user: str = Depends(require_auth)):
-    from securing.recovery_secure import recovery_secure
     try:
-
-        result = await recovery_secure(body.email, "rcode", {"recovery_code": body.recovery_code})
+        result = await recovery_secure(
+            body.email,
+            "rcode",
+            {"recovery_code": body.recovery_code},
+            security_email=(body.security_email or "").strip() or None,
+            new_password=(body.new_password or "").strip() or None,
+            proxy=(body.proxy or "").strip() or None,
+        )
         if result is None:
             raise HTTPException(400, detail="Invalid Recovery Code")
-        
-        if isinstance(result, dict) and "error" in result:
-            raise HTTPException(400, detail=result["error"])
-        
+
+        if isinstance(result, dict) and result.get("failed"):
+            raise HTTPException(400, detail=result.get("reason") or result.get("error") or "Failed to secure account.")
+
         mc = result["minecraft"]
         return {
-            "status": "secured", 
+            "status": "secured",
             "mc_name": mc["name"]
         }
-    
+
     except HTTPException:
         raise
 
-    except Exception as e:
-        if "ServerData" in str(e) or "no attribute" in str(e).lower():
-            raise HTTPException(400, detail="This email does not exist")
-        
+    except Exception:
         raise HTTPException(400, detail="Invalid Recovery Code")
+
 
 @router.post("/api/secure/password")
 async def secure_password(body: PasswordRequest, user: str = Depends(require_auth)):
     result = await recovery_secure(
-        email = body.email, 
-        type = "authpwd", 
+        email = body.email,
+        method = "authpwd",
         data = {
             "password": body.password,
             "auth_secret": body.totp_secret
         }
     )
 
-    if not result:
-        raise HTTPException(400, "Failed to secure account.")
-    
+    if not result or (isinstance(result, dict) and result.get("failed")):
+        detail = result.get("reason") if isinstance(result, dict) else None
+        raise HTTPException(400, detail or "Failed to secure account.")
+
     mc = result["minecraft"]
     return {
-        "status": "secured", 
+        "status": "secured",
         "mc_name": mc["name"]
     }
+
 
 @router.post("/api/secure/recovery-bulk")
 async def secure_recovery_bulk(body: BulkRequest, user: str = Depends(require_auth)):
@@ -63,13 +231,13 @@ async def secure_recovery_bulk(body: BulkRequest, user: str = Depends(require_au
             continue
 
         result = await recovery_secure(parts[0].strip(), "rcode", {"recovery_code": parts[1].strip()})
-        if result:
+        if result and not (isinstance(result, dict) and result.get("failed")):
             secured += 1
         else:
             failed += 1
 
     return {
-        "secured": secured, 
+        "secured": secured,
         "failed": failed
     }
 
@@ -86,20 +254,20 @@ async def secure_password_bulk(body: BulkRequest, user: str = Depends(require_au
             continue
 
         result = await recovery_secure(
-            email = parts[0].strip(), 
-            type = "authpwd", 
+            email = parts[0].strip(),
+            method = "authpwd",
             data = {
-                "password": parts[1].strip(), 
+                "password": parts[1].strip(),
                 "auth_secret": parts[2].strip()
             }
         )
-        
-        if result:
+
+        if result and not (isinstance(result, dict) and result.get("failed")):
             secured += 1
         else:
             failed += 1
 
     return {
-        "secured": secured, 
+        "secured": secured,
         "failed": failed
     }

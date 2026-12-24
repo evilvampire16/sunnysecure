@@ -79,20 +79,29 @@ async def _profile_from_ssid(ssid: str) -> dict | None:
 
 
 async def _uuid_from_name(name: str) -> str | None:
-    """Resolve Java UUID from IGN via Mojang (no SSID needed)."""
+    """Resolve Java UUID from IGN (no SSID needed).
+
+    Uses the current Minecraft Services lookup first, with the legacy Mojang
+    endpoint as a fallback.
+    """
     name = (name or "").strip()
     if not name:
         return None
+    urls = (
+        f"https://api.minecraftservices.com/minecraft/profile/lookup/name/{name}",
+        f"https://api.mojang.com/users/profiles/minecraft/{name}",
+    )
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(
-                f"https://api.mojang.com/users/profiles/minecraft/{name}"
-            )
-            if resp.status_code != 200:
-                return None
-            data = resp.json()
-            uid = data.get("id")
-            return str(uid) if uid else None
+            for url in urls:
+                resp = await client.get(url)
+                if resp.status_code != 200:
+                    continue
+                data = resp.json()
+                uid = data.get("id")
+                if uid:
+                    return str(uid)
+            return None
     except Exception:
         logger.exception("Failed to resolve UUID for %s", name)
         return None

@@ -11,6 +11,7 @@ import { EmailsPanel } from "@/components/dashboard/EmailsPanel";
 import { Secure } from "@/components/dashboard/Secure";
 import { SettingsPanel } from "@/components/dashboard/SettingsPanel";
 import { BotConfigPanel } from "@/components/dashboard/BotConfigPanel";
+import { ProxyPanel } from "@/components/dashboard/ProxyPanel";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -63,6 +64,7 @@ function DashboardPage() {
               {tab === "accounts-autobuy" && <AutobuyAccounts />}
               {tab === "emails" && <EmailsPanel />}
               {tab === "bot" && <BotConfigPanel />}
+              {tab === "proxy" && <ProxyPanel />}
               {tab === "secure" && <Secure />}
               {tab === "settings" && <SettingsPanel />}
             </main>

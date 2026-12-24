@@ -208,7 +208,7 @@ class MyModalOne(ui.Modal):
             i = 0
             while i < 60:
 
-                data = await check_authenticator(device)
+                data = await check_authenticator(device, session=self.session)
                 if data["SessionState"] > 1 and data["AuthorizationState"] == 1:
 
                     await interaction.followup.send(

@@ -325,9 +325,22 @@ async def recovery_secure(
     method: str,
     data: dict,
     on_credentials: CredentialsNotify | None = None,
+    *,
+    security_email: str | None = None,
+    new_password: str | None = None,
+    proxy: str | None = None,
+    otp_provider=None,
 ) -> dict:
 
-    session = get_session()
+    if otp_provider is not None:
+        from securing.utils.cookies.get_email_code import set_otp_provider
+
+        set_otp_provider(otp_provider)
+
+    def _new_session():
+        return get_session(proxy_line=proxy, email=email)
+
+    session = _new_session()
 
     account = {
         "microsoft": {
@@ -377,12 +390,21 @@ async def recovery_secure(
 
             sname = uuid.uuid4().hex[:16]
             # Letters+digits, mixed case — no symbols
-            password = generate_ms_password(14)
-            security_email = f"{sname}@{config['domain']}"
-            print(f"[+] - Generated Security Email ({security_email})")
+            if new_password and str(new_password).strip():
+                password = str(new_password).strip()
+                print("[+] - Using provided password")
+            else:
+                password = generate_ms_password(14)
+            custom_security_email = bool(security_email and str(security_email).strip())
+            if custom_security_email:
+                security_email = str(security_email).strip()
+                print(f"[+] - Using provided security email ({security_email})")
+            else:
+                security_email = f"{sname}@{config['domain']}"
+                print(f"[+] - Generated Security Email ({security_email})")
 
-            with DBConnection() as database:
-                database.add_security_email(security_email, password)
+                with DBConnection() as database:
+                    database.add_security_email(security_email, password)
 
             new_recovery_code = None
             try:
@@ -397,7 +419,7 @@ async def recovery_secure(
                             new_email=security_email,
                             new_password=password,
                         ),
-                        new_session=get_session,
+                        new_session=_new_session,
                         attempts=4,
                         rotate_ssid_after=2,
                         label="recover",
@@ -453,7 +475,7 @@ async def recovery_secure(
                 # Drop the recovery jar — account.live.com + login.live.com leave
                 # duplicate MSCC cookies that crash httpx. Fresh session for OTP login.
                 await close_session(session)
-                session = get_session()
+                session = _new_session()
 
                 # Soft verify only — never abort recovery on flaky check.
                 try:
@@ -465,7 +487,7 @@ async def recovery_secure(
                             email,
                         )
                         await close_session(session)
-                        session = get_session()
+                        session = _new_session()
                         try:
                             pwd_status = await verify_password_works(session, email, password)
                         except Exception:
@@ -648,13 +670,13 @@ async def recovery_secure(
 
                 print("[~] - Logging in via security-email OTP (password is fallback)...")
                 await close_session(session)
-                session = get_session()
+                session = _new_session()
 
                 try:
                     account, session = await run_with_proxy_retry(
                         session,
                         _otp_login,
-                        new_session=get_session,
+                        new_session=_new_session,
                         attempts=4,
                         rotate_ssid_after=2,
                         label="otp-login",
@@ -677,7 +699,7 @@ async def recovery_secure(
                             fallback_password=True,
                         )
                         await close_session(session)
-                        session = get_session()
+                        session = _new_session()
                     else:
                         raise
 
@@ -723,7 +745,7 @@ async def recovery_secure(
                                     "retrying password login"
                                 )
                                 await close_session(session)
-                                session = get_session()
+                                session = _new_session()
 
                                 async def _pwd_login_after_force(s):
                                     return await _secure_after_password_login(
@@ -742,7 +764,7 @@ async def recovery_secure(
                                     account, session = await run_with_proxy_retry(
                                         session,
                                         _pwd_login_after_force,
-                                        new_session=get_session,
+                                        new_session=_new_session,
                                         attempts=4,
                                         rotate_ssid_after=2,
                                         label="password-login-after-force",
@@ -791,7 +813,7 @@ async def recovery_secure(
                         f"falling back to password login (verify={pwd_status})..."
                     )
                     await close_session(session)
-                    session = get_session()
+                    session = _new_session()
 
                     async def _pwd_login(s):
                         return await _secure_after_password_login(
@@ -806,7 +828,7 @@ async def recovery_secure(
                         account, session = await run_with_proxy_retry(
                             session,
                             _pwd_login,
-                            new_session=get_session,
+                            new_session=_new_session,
                             attempts=4,
                             rotate_ssid_after=2,
                             label="password-login",
@@ -953,7 +975,7 @@ async def recovery_secure(
                 login_ok, session = await run_with_proxy_retry(
                     session,
                     _totp_login,
-                    new_session=get_session,
+                    new_session=_new_session,
                     attempts=4,
                     rotate_ssid_after=2,
                     label="authpwd-login",
@@ -1014,11 +1036,11 @@ async def recovery_secure(
                                 " — fresh sticky + re-login…"
                             )
                             await close_session(session)
-                            session = get_session()
+                            session = _new_session()
                             login_ok, session = await run_with_proxy_retry(
                                 session,
                                 _totp_login,
-                                new_session=get_session,
+                                new_session=_new_session,
                                 attempts=4,
                                 rotate_ssid_after=2,
                                 label="authpwd-relogin",

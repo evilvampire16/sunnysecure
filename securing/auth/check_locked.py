@@ -1,6 +1,10 @@
 import httpx
+import logging
 
-async def check_locked(email: str) -> dict:
+log = logging.getLogger(__name__)
+
+
+async def check_locked(email: str) -> dict | None:
     
     # Times out sometimes...
     try:
@@ -31,5 +35,6 @@ async def check_locked(email: str) -> dict:
 
             return lockedInfo.json()
 
-    except Exception:
+    except Exception as exc:
+        log.warning("check_locked failed for %s: %s: %s", email, exc.__class__.__name__, exc)
         return None

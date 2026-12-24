@@ -1,4 +1,4 @@
-import { useState, useContext } from "react";
+import { useState, useContext, useEffect, useRef } from "react";
 import { KeyRound, Fingerprint, Layers, FileKey, ShieldCheck, ArrowLeft, Loader2, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { NotificationContext, authHeaders } from "./context";
@@ -28,52 +28,184 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
   const [bulk, setBulk] = useState("");
+  const [mailMode, setMailMode] = useState<"domain" | "custom">("domain");
+  const [customSecurityEmail, setCustomSecurityEmail] = useState("");
+  const [passMode, setPassMode] = useState<"random" | "manual">("random");
+  const [manualPassword, setManualPassword] = useState("");
+  const [proxyChoice, setProxyChoice] = useState("");
+  const [proxyOptions, setProxyOptions] = useState<string[]>([]);
+  const [domain, setDomain] = useState("");
+  const [flowId, setFlowId] = useState<string | null>(null);
+  const [otpRequired, setOtpRequired] = useState(false);
+  const [otpEmail, setOtpEmail] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [otpSubmitting, setOtpSubmitting] = useState(false);
+  const toastIdRef = useRef<string | number | undefined>(undefined);
+
+  useEffect(() => {
+    if (method.id !== "recovery") return;
+    fetch("/api/settings/proxy", { headers: authHeaders() })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (d && Array.isArray(d.proxies)) setProxyOptions(d.proxies);
+      })
+      .catch(() => {});
+    fetch("/api/config", { headers: authHeaders() })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (d?.domain) setDomain(d.domain);
+      })
+      .catch(() => {});
+  }, [method.id]);
+
+  function finish(ok: boolean, message: string, mcName?: string) {
+    const identifier = method.bulk ? "entries" : email;
+    setResult({ ok, message });
+    setLoading(false);
+    setOtpRequired(false);
+    if (ok) {
+      toast.success(`Secured ${identifier}`, {
+        id: toastIdRef.current,
+        description: mcName ? `Minecraft: ${mcName}` : "Completed successfully",
+      });
+      addNotification(`Secured ${identifier}`, mcName ? `Minecraft: ${mcName}` : "Completed successfully");
+    } else {
+      toast.error(`Failed to secure ${identifier}`, {
+        id: toastIdRef.current,
+        description: message,
+      });
+      addNotification(`Failed to secure ${identifier}`, message);
+    }
+  }
+
+  async function pollFlow(id: string) {
+    try {
+      while (true) {
+        const res = await fetch(`/api/secure/recovery-flow/${id}`, { headers: authHeaders() });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => null);
+          finish(false, errData?.detail || "Failed to secure account.");
+          return;
+        }
+        const data = await res.json();
+        if (data.status === "otp_required") {
+          setOtpEmail(data.email || "");
+          setOtpRequired(true);
+          setLoading(false);
+          return;
+        }
+        if (data.status === "done") {
+          if (data.ok) {
+            const mcName = data.mc_name;
+            finish(true, `Secured successfully${mcName ? ` — ${mcName}` : ""}.`, mcName);
+          } else {
+            finish(false, data.detail || "Failed to secure account.");
+          }
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
+    } catch (err) {
+      finish(false, err instanceof Error ? err.message : "Failed to secure account.");
+    }
+  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (method.id === "recovery" && passMode === "manual" && manualPassword.length < 8) {
+      setResult({ ok: false, message: "Password must be at least 8 characters." });
+      return;
+    }
     setLoading(true);
     setResult(null);
+    setOtpRequired(false);
+
+    const identifier = method.bulk
+      ? `${bulk.split("\n").map((l) => l.trim()).filter(Boolean).length} entries`
+      : email;
+    toastIdRef.current = toast.loading(`Securing ${identifier}…`, {
+      description: `Using ${method.title}`,
+    });
+
+    if (method.id === "recovery") {
+      const body = {
+        email,
+        recovery_code: secret,
+        proxy: proxyChoice || null,
+        security_email: mailMode === "custom" ? customSecurityEmail : null,
+        new_password: passMode === "manual" ? manualPassword : null,
+      };
+      try {
+        const res = await fetch("/api/secure/recovery-flow", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders() },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => null);
+          finish(false, errData?.detail || "Failed to secure account.");
+          return;
+        }
+        const data = await res.json();
+        setFlowId(data.flow_id);
+        await pollFlow(data.flow_id);
+      } catch (err) {
+        finish(false, err instanceof Error ? err.message : "Failed to secure account.");
+      }
+      return;
+    }
+
     const body: Record<string, unknown> = {};
     if (method.bulk) {
       body.entries = bulk.split("\n").map(l => l.trim()).filter(Boolean);
     } else {
       body.email = email;
-      if (method.id === "recovery") body.recovery_code = secret;
       if (method.id === "password") { body.password = password; body.totp_secret = totp; }
     }
 
-    const identifier = method.bulk
-      ? `${(body.entries as string[]).length} entries`
-      : email;
+    try {
+      const res = await fetch(`/api/secure/${method.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const mcName = data.mc_name;
+        finish(true, `Secured successfully${mcName ? ` — ${mcName}` : ""}.`, mcName);
+      } else {
+        const errData = await res.json().catch(() => null);
+        finish(false, errData?.detail || errData?.message || "Failed to secure account.");
+      }
+    } catch (err) {
+      finish(false, err instanceof Error ? err.message : "Failed to secure account.");
+    }
+  }
 
-    const toastId = toast.loading(`Securing ${identifier}…`, {
-      description: `Using ${method.title}`,
-    });
-
-    const res = await fetch(`/api/secure/${method.id}`, {
+  async function onSubmitOtp() {
+    if (!flowId || !otpCode.trim()) return;
+    setOtpSubmitting(true);
+    const res = await fetch(`/api/secure/recovery-flow/${flowId}/otp`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders() },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ code: otpCode.trim() }),
     });
     if (res.ok) {
-      const data = await res.json();
-      setResult({ ok: true, message: `Secured successfully${data.mc_name ? ` — ${data.mc_name}` : ""}.` });
-      toast.success(`Secured ${identifier}`, {
-        id: toastId,
-        description: data.mc_name ? `Minecraft: ${data.mc_name}` : `Completed successfully`,
-      });
-      addNotification(`Secured ${identifier}`, data.mc_name ? `Minecraft: ${data.mc_name}` : `Completed successfully`);
+      setOtpRequired(false);
+      setOtpCode("");
+      setOtpSubmitting(false);
+      setLoading(true);
+      await pollFlow(flowId);
     } else {
       const errData = await res.json().catch(() => null);
-      const errText = errData?.detail || errData?.message || "Failed to secure account.";
-      setResult({ ok: false, message: errText });
-      toast.error(`Failed to secure ${identifier}`, {
-        id: toastId,
-        description: errText,
-      });
-      addNotification(`Failed to secure ${identifier}`, errText);
+      setOtpSubmitting(false);
+      toast.error(errData?.detail || "Failed to submit code");
+      if (res.status === 409 && flowId) {
+        setOtpRequired(false);
+        setLoading(true);
+        await pollFlow(flowId);
+      }
     }
-    setLoading(false);
   }
 
   return (
@@ -118,10 +250,75 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
               <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30" required />
             </div>
             {method.id === "recovery" && (
-              <div className="space-y-2">
-                <label className="block text-sm font-medium">Recovery Code</label>
-                <input type="text" value={secret} onChange={e => setSecret(e.target.value)} placeholder="ABCD-EFGH-IJKL-MNOP" className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30" required />
-              </div>
+              <>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium">Recovery Code</label>
+                  <input type="text" value={secret} onChange={e => setSecret(e.target.value)} placeholder="ABCD-EFGH-IJKL-MNOP" className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30" required />
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <label className="block text-sm font-medium">New Security Email</label>
+                    <select
+                      value={mailMode}
+                      onChange={e => setMailMode(e.target.value as "domain" | "custom")}
+                      className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+                    >
+                      <option value="domain">Auto-generate @{domain || "domain"}</option>
+                      <option value="custom">Use my own email</option>
+                    </select>
+                    {mailMode === "custom" && (
+                      <input
+                        type="email"
+                        value={customSecurityEmail}
+                        onChange={e => setCustomSecurityEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+                        required
+                      />
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <label className="block text-sm font-medium">New Password</label>
+                    <select
+                      value={passMode}
+                      onChange={e => setPassMode(e.target.value as "random" | "manual")}
+                      className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+                    >
+                      <option value="random">Generate random password</option>
+                      <option value="manual">Enter password manually</option>
+                    </select>
+                    {passMode === "manual" && (
+                      <input
+                        type="password"
+                        value={manualPassword}
+                        onChange={e => setManualPassword(e.target.value)}
+                        placeholder="Minimum 8 characters"
+                        minLength={8}
+                        className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+                        required
+                      />
+                    )}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium">Proxy</label>
+                  <select
+                    value={proxyChoice}
+                    onChange={e => setProxyChoice(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-xs outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+                  >
+                    <option value="">Auto (assigned to email / proxy pool)</option>
+                    {proxyOptions.map((line, i) => (
+                      <option key={i} value={line}>{line}</option>
+                    ))}
+                  </select>
+                  {mailMode === "custom" && (
+                    <p className="text-xs text-muted-foreground">
+                      Microsoft will send verification codes to your custom security email. You will be prompted here to enter each code.
+                    </p>
+                  )}
+                </div>
+              </>
             )}
             {method.id === "password" && (
               <>
@@ -146,12 +343,40 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
 
         <div className="flex justify-end gap-3 pt-2">
           <button type="button" onClick={onBack} className="rounded-lg border border-border bg-background/60 px-5 py-2.5 text-sm font-medium transition hover:bg-card">Cancel</button>
-          <button type="submit" disabled={loading} className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-[--primary] to-[--accent] px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-[var(--shadow-glow)] transition hover:opacity-95 disabled:opacity-60">
+          <button type="submit" disabled={loading || otpRequired} className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-[--primary] to-[--accent] px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-[var(--shadow-glow)] transition hover:opacity-95 disabled:opacity-60">
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
             {loading ? "Securing…" : "Secure"}
           </button>
         </div>
       </form>
+
+      {otpRequired && (
+        <div className="mt-5 space-y-3 rounded-xl border border-[--primary]/40 bg-[--primary]/10 p-4">
+          <p className="text-sm font-medium">Verification code required</p>
+          <p className="text-xs text-muted-foreground">
+            Enter the code sent to <span className="font-mono text-foreground">{otpEmail}</span>.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              type="text"
+              value={otpCode}
+              onChange={e => setOtpCode(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); onSubmitOtp(); } }}
+              placeholder="12345678"
+              className="min-w-0 flex-1 rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+            />
+            <button
+              type="button"
+              onClick={onSubmitOtp}
+              disabled={otpSubmitting || !otpCode.trim()}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[--primary] to-[--accent] px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-[var(--shadow-glow)] transition hover:opacity-95 disabled:opacity-60"
+            >
+              {otpSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Submit Code
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

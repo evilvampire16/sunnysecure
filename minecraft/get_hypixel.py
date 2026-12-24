@@ -39,11 +39,22 @@ async def get_hypixel_stats(username: str) -> dict:
     if skytools_key:
         async with httpx.AsyncClient(timeout=None) as session:
 
-            mojang = await session.get(f"https://api.mojang.com/users/profiles/minecraft/{username}")
-            if mojang.status_code != 200:
+            uuid = None
+            for lookup_url in (
+                f"https://api.minecraftservices.com/minecraft/profile/lookup/name/{username}",
+                f"https://api.mojang.com/users/profiles/minecraft/{username}",
+            ):
+                mojang = await session.get(lookup_url)
+                if mojang.status_code != 200:
+                    continue
+                try:
+                    uuid = mojang.json().get("id")
+                except Exception:
+                    uuid = None
+                if uuid:
+                    break
+            if not uuid:
                 return result
-
-            uuid = mojang.json()["id"]
 
             headers = {
                 "X-API-Key": skytools_key

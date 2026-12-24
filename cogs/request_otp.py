@@ -24,10 +24,12 @@ class requestOTP(commands.Cog):
         async with httpx.AsyncClient(timeout=None) as session:
             response = await send_auth(session, email)
 
-        if "OtcLoginEligibleProofs" in response["Credentials"]:
+        creds = response.get("Credentials") if isinstance(response, dict) else None
+        proofs = creds.get("OtcLoginEligibleProofs") if isinstance(creds, dict) else None
+        if proofs and isinstance(proofs, list) and proofs[0].get("display"):
             await ctx.followup.send(
                 embed=discord.Embed(
-                    description=f"Successfully sent OTP to `{["Credentials"]["OtcLoginEligibleProofs"][0]['display']}`",
+                    description=f"Successfully sent OTP to `{proofs[0]['display']}`",
                     color=0x3B89FF
                 ),
                 ephemeral=True

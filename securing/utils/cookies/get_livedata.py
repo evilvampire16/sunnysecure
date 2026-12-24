@@ -73,6 +73,26 @@ def _clear_msa_login_cookies(session: httpx.AsyncClient) -> None:
                 pass
 
 
+async def livedata_with_mspok(session: httpx.AsyncClient) -> tuple[dict, str | None]:
+    """Fetch login data and verify a fresh MSPOK cookie is in the session jar.
+
+    Retries the login page once if Microsoft omits MSPOK.
+    """
+    from securing.utils.cookies.safe_cookies import get_cookie
+
+    live = await livedata(session)
+    mspok = get_cookie(session, "MSPOK")
+    if mspok:
+        return live, mspok
+
+    logging.warning("MSPOK missing after livedata — refetching login.live.com once")
+    live = await livedata(session)
+    mspok = get_cookie(session, "MSPOK")
+    if not mspok:
+        logging.warning("MSPOK still missing after retry — continuing with session cookies")
+    return live, mspok
+
+
 async def livedata(session: httpx.AsyncClient) -> dict:
     """Fetch login.live.com urlPost + PPFT for subsequent login posts.
 

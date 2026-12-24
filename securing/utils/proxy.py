@@ -214,24 +214,30 @@ def _with_fresh_ssid(username: str) -> str:
     return user
 
 
-def build_proxy_url() -> str | None:
-    """Pick a random proxy template and mint a fresh sticky session URL.
+def validate_proxy_line(line: str) -> bool:
+    """True if ``line`` is a valid host:port:user:pass proxy entry."""
+    return _parse_line(line) is not None
 
-    Returns an httpx proxy URL like ``http://user:pass@host:port`` or None if disabled.
-    """
+
+def get_assigned_proxy(email: str | None) -> str | None:
+    """Return the proxy line assigned to ``email`` in config, if any."""
+    if not email:
+        return None
     cfg = _load_proxy_cfg()
-    if not cfg.get("enabled", False):
+    assignments = cfg.get("assignments") or {}
+    if not isinstance(assignments, dict):
         return None
+    target = email.strip().lower()
+    for key, value in assignments.items():
+        if str(key).strip().lower() == target and value:
+            return str(value).strip()
+    return None
 
-    lines = cfg.get("proxies") or []
-    if isinstance(lines, str):
-        lines = [lines]
-    parsed = [p for p in (_parse_line(x) for x in lines) if p]
-    if not parsed:
-        log.warning("proxy.enabled but no valid proxies configured")
+
+def _build_proxy_url_from_line(line: str, cfg: dict) -> str | None:
+    base = _parse_line(line)
+    if not base:
         return None
-
-    base = random.choice(parsed)
     user, password = base["username"], base["password"]
     if cfg.get("rotate_ssid", True):
         user, password = _rotate_sticky(user, password)
@@ -248,6 +254,49 @@ def build_proxy_url() -> str | None:
     return url
 
 
+def build_proxy_url(
+    email: str | None = None,
+    proxy_line: str | None = None,
+) -> str | None:
+    """Build a sticky proxy URL.
+
+    Resolution order:
+      1. explicit ``proxy_line`` for this run
+      2. per-account assignment in ``proxy.assignments[email]``
+      3. random entry from ``proxy.proxies`` when ``proxy.enabled`` is true
+
+    An explicit line or assignment is used even when the global proxy pool is
+    disabled. Returns an httpx proxy URL like ``http://user:pass@host:port`` or
+    None when no proxy applies.
+    """
+    cfg = _load_proxy_cfg()
+
+    chosen = (proxy_line or "").strip()
+    if not chosen and email:
+        chosen = get_assigned_proxy(email) or ""
+
+    if chosen:
+        url = _build_proxy_url_from_line(chosen, cfg)
+        if not url:
+            log.warning("Invalid explicit/assigned proxy line: %s", chosen[:60])
+        return url
+
+    if not cfg.get("enabled", False):
+        return None
+
+    lines = cfg.get("proxies") or []
+    if isinstance(lines, str):
+        lines = [lines]
+    parsed = [p for p in (_parse_line(x) for x in lines) if p]
+    if not parsed:
+        log.warning("proxy.enabled but no valid proxies configured")
+        return None
+
+    base = random.choice(parsed)
+    line = f"{base['host']}:{base['port']}:{base['username']}:{base['password']}"
+    return _build_proxy_url_from_line(line, cfg)
+
+
 def session_proxy_url(session: httpx.AsyncClient | None) -> str | None:
     """Sticky proxy URL attached to a ``get_session()`` client, if any."""
     if session is None:
@@ -258,16 +307,22 @@ def session_proxy_url(session: httpx.AsyncClient | None) -> str | None:
     return None
 
 
-def microsoft_proxy_url(session: httpx.AsyncClient | None = None) -> str | None:
+def microsoft_proxy_url(
+    session: httpx.AsyncClient | None = None,
+    *,
+    email: str | None = None,
+    proxy_line: str | None = None,
+) -> str | None:
     """Proxy URL for login.live.com / account.live.com.
 
     Reuses the login sticky when ``session`` was created by ``get_session()``.
-    Otherwise mints a new sticky. Returns None only when proxy is disabled.
+    Otherwise mints a new sticky using the explicit line / account assignment /
+    global pool. Returns None when no proxy applies.
     """
     url = session_proxy_url(session)
     if url:
         return url
-    return build_proxy_url()
+    return build_proxy_url(email=email, proxy_line=proxy_line)
 
 
 def apply_requests_proxy(client, proxy_url: str | None, *, what: str) -> None:

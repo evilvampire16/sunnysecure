@@ -9,6 +9,26 @@ class LoginRequest(BaseModel):
 class RecoveryRequest(BaseModel):
     email: str
     recovery_code: str
+    proxy: str | None = None
+    security_email: str | None = None
+    new_password: str | None = None
+
+class RecoveryFlowRequest(BaseModel):
+    email: str
+    recovery_code: str
+    proxy: str | None = None
+    security_email: str | None = None
+    new_password: str | None = None
+
+class OtpSubmitRequest(BaseModel):
+    code: str
+
+class ProxySettingsRequest(BaseModel):
+    enabled: bool
+    rotate_ssid: bool = True
+    scheme: str = "http"
+    proxies: list[str] = []
+    assignments: dict[str, str] = {}
 
 class PasswordRequest(BaseModel):
     email: str

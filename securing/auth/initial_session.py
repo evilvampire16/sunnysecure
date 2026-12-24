@@ -5,7 +5,13 @@ from securing.utils.cookies.safe_cookies import dedupe_cookies
 from securing.utils.proxy import build_proxy_url
 
 
-def get_session(cookies: httpx.Cookies | None = None, user_agent: str | None = None) -> httpx.AsyncClient:
+def get_session(
+    cookies: httpx.Cookies | None = None,
+    user_agent: str | None = None,
+    *,
+    proxy_line: str | None = None,
+    email: str | None = None,
+) -> httpx.AsyncClient:
     # Persistent session that handles cookies automatically.
     # Response hook collapses duplicate MSCC/etc so httpx never raises CookieConflict.
     # Each call mints a fresh sticky proxy SSID (60m) when proxy is enabled.
@@ -13,7 +19,7 @@ def get_session(cookies: httpx.Cookies | None = None, user_agent: str | None = N
     async def _dedupe_hook(response: httpx.Response) -> None:
         dedupe_cookies(client)
 
-    proxy_url = build_proxy_url()
+    proxy_url = build_proxy_url(email=email, proxy_line=proxy_line)
     kwargs: dict = {}
     if proxy_url:
         # httpx 0.28+ uses `proxy=`; older used `proxies=`
@@ -33,6 +39,8 @@ def get_session(cookies: httpx.Cookies | None = None, user_agent: str | None = N
         **kwargs,
     )
     client._autosecure_proxy_url = proxy_url
+    client._autosecure_proxy_line = proxy_line
+    client._autosecure_proxy_email = email
     return client
 
 
@@ -50,4 +58,9 @@ def clone_session_new_proxy(old: httpx.AsyncClient) -> httpx.AsyncClient:
         ua = old.headers.get("User-Agent")
     except Exception:
         ua = None
-    return get_session(cookies=_copy_cookies(old), user_agent=ua)
+    return get_session(
+        cookies=_copy_cookies(old),
+        user_agent=ua,
+        proxy_line=getattr(old, "_autosecure_proxy_line", None),
+        email=getattr(old, "_autosecure_proxy_email", None),
+    )

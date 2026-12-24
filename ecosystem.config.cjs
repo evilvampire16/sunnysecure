@@ -2,39 +2,37 @@ module.exports = {
   apps: [
     {
       name: "autosecure-api",
-      cwd: "/root/autosecure",
+      cwd: __dirname,
       script: ".venv/bin/python",
       args: "-m uvicorn app:app --host 127.0.0.1 --port 8000 --app-dir web",
       env: {
-        // API stays localhost-only; Nitro proxies /api from the public UI
+        // Public UI origin(s) for CORS
         CORS_ORIGINS:
-          "http://127.0.0.1:3000,http://localhost:3000",
+          "https://jsec.ppagtool.sbs,http://127.0.0.1:3010,http://localhost:3010",
+        COOKIE_SECURE: "true",
       },
       autorestart: true,
       max_restarts: 10,
     },
     {
       name: "autosecure-web",
-      cwd: "/root/autosecure",
+      cwd: __dirname,
       script: "node",
       args: "web/.output/server/index.mjs",
       env: {
-        NITRO_HOST: "0.0.0.0",
-        HOST: "0.0.0.0",
-        PORT: "3000",
-        NITRO_PORT: "3000",
+        NITRO_HOST: "127.0.0.1",
+        HOST: "127.0.0.1",
+        PORT: "3010",
+        NITRO_PORT: "3010",
       },
       autorestart: true,
       max_restarts: 10,
     },
     {
       name: "autosecure-bot",
-      cwd: "/root/autosecure",
+      cwd: __dirname,
       script: ".venv/bin/python",
-      args: "-u bot.py",
-      env: {
-        PYTHONUNBUFFERED: "1",
-      },
+      args: "bot.py",
       autorestart: true,
       max_restarts: 10,
     },
