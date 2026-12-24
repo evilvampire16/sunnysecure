@@ -204,8 +204,10 @@ def _rotate_sticky(username: str, password: str) -> tuple[str, str]:
             ),
             password,
         )
-    # Fallback: append vault-style sticky segment (1h) to username
-    return f"{username}-s-{_random_ssid(8)}-ttl-3600", password
+    # Unknown provider format: do not mutate credentials — providers like
+    # suborbit.al reject the appended vault-style segment with 407 ProxyError.
+    log.debug("rotate_sticky: unrecognized proxy credential format — keeping credentials as-is")
+    return username, password
 
 
 def _with_fresh_ssid(username: str) -> str:
