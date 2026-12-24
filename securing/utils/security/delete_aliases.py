@@ -45,8 +45,9 @@ def _hidden_fields(html: str) -> dict[str, str]:
 def _remove_targets(html: str, emails: list[str]) -> list[tuple[str, str]]:
     """(aliasName, displayName) for aliases that have a Remove link.
 
-    Primary has no ``aliasRemoveLink`` — skipping those avoids posting a
-    RemoveAlias for the current sign-in name.
+    Includes email aliases and phone-number login aliases exposed by
+    ``aliasRemoveLink``. Primary has no ``aliasRemoveLink`` — skipping those
+    avoids posting a RemoveAlias for the current sign-in name.
     """
     targets: list[tuple[str, str]] = []
     seen: set[str] = set()
@@ -63,7 +64,7 @@ def _remove_targets(html: str, emails: list[str]) -> list[tuple[str, str]]:
         alias = html_unescape(name_m.group(1)).strip()
         display = html_unescape(disp_m.group(1)).strip() if disp_m else alias
         key = alias.lower()
-        if key in seen or "@" not in alias:
+        if key in seen or not alias:
             continue
         seen.add(key)
         targets.append((alias, display or alias))
@@ -80,6 +81,21 @@ def _remove_targets(html: str, emails: list[str]) -> list[tuple[str, str]]:
         seen.add(key)
         out.append((email.strip(), email.strip()))
     return out
+
+
+def _alias_present_in_manage(html: str, emails: list[str], alias: str) -> bool:
+    target = alias.strip().lower()
+    if any(str(e).strip().lower() == target for e in emails or []):
+        return True
+    for m in re.finditer(
+        r"<a[^>]*aliasRemoveLink[^>]*>",
+        html or "",
+        re.I,
+    ):
+        name_m = re.search(r'\bname=["\']([^"\']+)', m.group(0), re.I)
+        if name_m and html_unescape(name_m.group(1)).strip().lower() == target:
+            return True
+    return False
 
 
 def _remove_succeeded(resp: httpx.Response, follow_text: str = "", follow_url: str = "") -> bool:
@@ -221,8 +237,7 @@ async def delete_aliases(
                 break
             # Confirm by re-listing even if the note id is missing
             html, canary, emails_now = await _get_manage(session)
-            still = {e.strip().lower() for e in emails_now}
-            if alias.strip().lower() not in still:
+            if not _alias_present_in_manage(html, emails_now, alias):
                 ok = True
                 break
             logger.warning(
