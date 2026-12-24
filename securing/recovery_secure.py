@@ -973,7 +973,188 @@ async def recovery_secure(
                 raise
             finally:
                 await close_session(session)
-            
+
+        case "finish":
+            # Complete securing when RecoverUser already succeeded earlier
+            # (e.g. flow interrupted or RecoverUser now rejects duplicate reset).
+            _progress("Checking Microsoft account lock status…")
+            lock_reason = await get_account_lock_reason(email)
+            if lock_reason:
+                return _failure_result(
+                    email,
+                    f"Cannot secure: {lock_reason}",
+                    error=lock_reason,
+                )
+
+            existing_security_email = (data.get("security_email") or "").strip()
+            existing_password = (data.get("password") or "").strip()
+            existing_rc = (data.get("recovery_code") or "").strip()
+            if not existing_security_email or not existing_password or not existing_rc:
+                return _failure_result(
+                    email,
+                    "Missing current password, security email, or recovery code.",
+                    error="missing finish fields",
+                )
+
+            rextra = {
+                "security_email": existing_security_email,
+                "password": existing_password,
+                "recovery_code": existing_rc,
+            }
+            if primary_alias:
+                rextra["primary_alias"] = primary_alias
+
+            import time as _time
+            try:
+                _progress("Logging in via security-email OTP…")
+
+                async def _otp_login(s):
+                    max_otp_rounds = 3
+                    otp_timeout_s = 60
+                    code = None
+                    flowtoken = None
+                    last_auth_error = None
+                    for round_i in range(1, max_otp_rounds + 1):
+                        _progress("Requesting Microsoft login code…")
+                        info = await send_auth(s, email, existing_security_email)
+                        flowtoken, auth_error = _flowtoken_from_auth(info)
+                        if auth_error:
+                            last_auth_error = auth_error
+                            return _failure_result(
+                                email,
+                                auth_error,
+                                security_email=existing_security_email,
+                                password=existing_password,
+                                recovery_code=existing_rc,
+                                credentials_changed=True,
+                            )
+                        _progress(
+                            f"Waiting for OTP code ({otp_timeout_s}s) — enter the code in the dashboard when it arrives"
+                        )
+                        since = _time.time()
+                        code = await get_email_code(
+                            existing_security_email, timeout=otp_timeout_s, since=since
+                        )
+                        print(f"Got code - {code}")
+                        if code:
+                            break
+                        if round_i < max_otp_rounds:
+                            print(
+                                f"[!] - OTP not received in {otp_timeout_s}s — "
+                                "requesting another code..."
+                            )
+
+                    if not code:
+                        return _failure_result(
+                            email,
+                            last_auth_error
+                            or (
+                                f"Timed out waiting for OTP after {max_otp_rounds} "
+                                "sends at the security email."
+                            ),
+                            security_email=existing_security_email,
+                            password=existing_password,
+                            recovery_code=existing_rc,
+                            credentials_changed=True,
+                            fallback_password=True,
+                        )
+
+                    live = await livedata(s)
+                    ppft = live["ppft"]
+                    _progress("Logging in with email OTP…")
+                    return await startSecuringAccount(
+                        session=s,
+                        email=email,
+                        device=flowtoken,
+                        ppft=ppft,
+                        code=code,
+                        recovery=False,
+                        rextra=rextra,
+                        command=True,
+                        primary_alias=primary_alias,
+                        on_progress=on_progress,
+                    )
+
+                account, session = await run_with_proxy_retry(
+                    session,
+                    _otp_login,
+                    new_session=_new_session,
+                    attempts=4,
+                    rotate_ssid_after=2,
+                    label="finish-otp-login",
+                    email=email,
+                )
+
+                if (
+                    isinstance(account, dict)
+                    and account.get("failed")
+                    and account.get("fallback_password")
+                    and existing_password
+                ):
+                    _progress("OTP failed — logging in with current password…")
+                    await close_session(session)
+                    session = _new_session()
+
+                    async def _pwd_login(s):
+                        return await _secure_after_password_login(
+                            s,
+                            email,
+                            existing_password,
+                            rextra,
+                            elapsed=time() - initialTime,
+                            on_progress=on_progress,
+                        )
+
+                    account, session = await run_with_proxy_retry(
+                        session,
+                        _pwd_login,
+                        new_session=_new_session,
+                        attempts=4,
+                        rotate_ssid_after=2,
+                        label="finish-password-login",
+                        email=email,
+                    )
+
+                if isinstance(account, dict) and account.get("failed"):
+                    if account.get("hit_embed") or account.get("seller_embed"):
+                        return account
+                    return _failure_result(
+                        email,
+                        account.get("reason") or "Login or securing failed.",
+                        security_email=existing_security_email,
+                        password=existing_password,
+                        recovery_code=existing_rc,
+                        error=account.get("error") or account.get("reason"),
+                        credentials_changed=True,
+                    )
+                if not account:
+                    return _failure_result(
+                        email,
+                        "Login or securing failed.",
+                        security_email=existing_security_email,
+                        password=existing_password,
+                        recovery_code=existing_rc,
+                        error="finish flow returned no account data",
+                        credentials_changed=True,
+                    )
+                return account
+            except Exception as exc:
+                logging.exception("recovery_secure finish failed for %s", email)
+                reason = format_exception_reason(exc)
+                if is_proxy_transport_error(exc):
+                    reason = f"Network/proxy error ({reason}). Retry finishing securing."
+                return _failure_result(
+                    email,
+                    f"Securing step failed: {reason}",
+                    security_email=existing_security_email,
+                    password=existing_password,
+                    recovery_code=existing_rc,
+                    error=reason,
+                    credentials_changed=True,
+                )
+            finally:
+                await close_session(session)
+
         case "authpwd":
             # Password + authenticator TOTP login, then secure(recovery=True)
             # which mints RC → RecoverUser (new pwd / security email).

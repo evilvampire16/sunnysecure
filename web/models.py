@@ -22,6 +22,14 @@ class RecoveryFlowRequest(BaseModel):
     new_password: str | None = None
     primary_alias: str | None = None
 
+class FinishFlowRequest(BaseModel):
+    email: str
+    password: str
+    security_email: str
+    recovery_code: str
+    proxy: str | None = None
+    primary_alias: str | None = None
+
 class OtpSubmitRequest(BaseModel):
     code: str
 

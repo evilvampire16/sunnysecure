@@ -3,7 +3,7 @@ import { KeyRound, Fingerprint, Layers, FileKey, ShieldCheck, ArrowLeft, Loader2
 import { toast } from "sonner";
 import { NotificationContext, authHeaders } from "./context";
 
-type Method = "recovery" | "recovery-bulk" | "password" | "password-bulk";
+type Method = "recovery" | "finish" | "recovery-bulk" | "password" | "password-bulk";
 
 const methods: {
   id: Method;
@@ -14,6 +14,7 @@ const methods: {
   needs2FA?: boolean;
 }[] = [
   { id: "recovery", title: "Recovery Code", description: "Use your email and recovery code", icon: KeyRound, bulk: false },
+  { id: "finish", title: "Finish Existing Secure", description: "Complete securing with current password, security email and recovery code", icon: ShieldCheck, bulk: false },
   { id: "password", title: "Password + Secret", description: "Use your email, password and authenticator secret", icon: Fingerprint, bulk: false, needs2FA: true },
   { id: "recovery-bulk", title: "Recovery Code", description: "Secures multiple accounts via recovery code", icon: Layers, bulk: true },
   { id: "password-bulk", title: "Password + Secret", description: "Secure multiple accounts via pwd and secret", icon: FileKey, bulk: true, needs2FA: true },
@@ -68,7 +69,7 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
   const toastIdRef = useRef<string | number | undefined>(undefined);
 
   useEffect(() => {
-    if (method.id !== "recovery") return;
+    if (method.id !== "recovery" && method.id !== "finish") return;
     fetch("/api/settings/proxy", { headers: authHeaders() })
       .then((res) => (res.ok ? res.json() : null))
       .then((d) => {
@@ -146,6 +147,10 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
       setResult({ ok: false, message: "Password must be at least 8 characters." });
       return;
     }
+    if (method.id === "finish" && (!password || !customSecurityEmail || !secret)) {
+      setResult({ ok: false, message: "Current password, security email, and recovery code are required." });
+      return;
+    }
     setLoading(true);
     setResult(null);
     setOtpRequired(false);
@@ -157,20 +162,29 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
       description: `Using ${method.title}`,
     });
 
-    if (method.id === "recovery") {
+    if (method.id === "recovery" || method.id === "finish") {
       setSteps(["Starting secure flow…"]);
       setCurrentStep("Starting secure flow…");
       setEarlyCreds(null);
-      const body = {
-        email,
-        recovery_code: secret,
-        proxy: proxyChoice || null,
-        security_email: mailMode === "custom" ? customSecurityEmail : null,
-        new_password: passMode === "manual" ? manualPassword : null,
-        primary_alias: primaryAlias.trim() || null,
-      };
+      const body = method.id === "recovery"
+        ? {
+            email,
+            recovery_code: secret,
+            proxy: proxyChoice || null,
+            security_email: mailMode === "custom" ? customSecurityEmail : null,
+            new_password: passMode === "manual" ? manualPassword : null,
+            primary_alias: primaryAlias.trim() || null,
+          }
+        : {
+            email,
+            password,
+            security_email: customSecurityEmail,
+            recovery_code: secret,
+            proxy: proxyChoice || null,
+            primary_alias: primaryAlias.trim() || null,
+          };
       try {
-        const res = await fetch("/api/secure/recovery-flow", {
+        const res = await fetch(method.id === "recovery" ? "/api/secure/recovery-flow" : "/api/secure/finish-flow", {
           method: "POST",
           headers: { "Content-Type": "application/json", ...authHeaders() },
           body: JSON.stringify(body),
@@ -391,6 +405,68 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
                 <div className="space-y-2">
                   <label className="block text-sm font-medium">Authenticator Secret (TOTP)</label>
                   <input type="text" value={totp} onChange={e => setTotp(e.target.value)} placeholder="JBSWY3DPEHPK3PXP" className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30" required />
+                </div>
+              </>
+            )}
+            {method.id === "finish" && (
+              <>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium">Security Email (current)</label>
+                  <input type="email" value={customSecurityEmail} onChange={e => setCustomSecurityEmail(e.target.value)} placeholder="you@example.com" className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30" required />
+                  <p className="text-xs text-muted-foreground">Microsoft will send login OTPs here; you will be prompted to enter them.</p>
+                </div>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium">Current Password</label>
+                  <div className="relative">
+                    <input
+                      type={showManualPassword ? "text" : "password"}
+                      value={password}
+                      onChange={e => setPassword(e.target.value)}
+                      placeholder="Current Microsoft password"
+                      className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 pr-11 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowManualPassword(v => !v)}
+                      aria-label={showManualPassword ? "Hide password" : "Show password"}
+                      className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-md text-muted-foreground transition hover:bg-card hover:text-foreground"
+                    >
+                      {showManualPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium">Current Recovery Code</label>
+                  <input type="text" value={secret} onChange={e => setSecret(e.target.value)} placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30" required />
+                </div>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium">
+                    New Primary Alias <span className="text-muted-foreground">(optional — @outlook.com)</span>
+                  </label>
+                  <div className="flex overflow-hidden rounded-lg border border-border bg-background/60 transition focus-within:border-[--primary] focus-within:ring-2 focus-within:ring-[--primary]/30">
+                    <input
+                      type="text"
+                      value={primaryAlias}
+                      onChange={e => setPrimaryAlias(e.target.value.replace(/@outlook\.com$/i, ""))}
+                      placeholder="gusbus1235.killerlando995"
+                      className="min-w-0 flex-1 bg-transparent px-4 py-2.5 font-mono text-sm outline-none"
+                    />
+                    <span className="flex items-center border-l border-border bg-background/40 px-3 font-mono text-xs text-muted-foreground">@outlook.com</span>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium">Proxy</label>
+                  <select
+                    value={proxyChoice}
+                    onChange={e => setProxyChoice(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-xs outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+                  >
+                    <option value="">Auto (assigned to email / proxy pool)</option>
+                    {proxyOptions.map((line, i) => (
+                      <option key={i} value={line}>{formatProxyOption(line, proxyLabels, proxyAssignments)}</option>
+                    ))}
+                  </select>
                 </div>
               </>
             )}

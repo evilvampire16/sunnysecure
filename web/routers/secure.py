@@ -3,6 +3,7 @@ from web.config import require_auth
 from web.models import (
     RecoveryRequest,
     RecoveryFlowRequest,
+    FinishFlowRequest,
     OtpSubmitRequest,
     AccountCheckRequest,
     PasswordRequest,
@@ -160,6 +161,91 @@ async def check_account_readonly(body: AccountCheckRequest, user: str = Depends(
         "recovery_code_ok": rc_status == "ok",
         "recovery_code_reason": rc_reason,
     }
+
+
+def _new_flow_state() -> dict:
+    return {
+        "created": time.time(),
+        "otp_future": None,
+        "otp_email": None,
+        "result": None,
+        "error": None,
+        "step": "Starting secure flow…",
+        "steps": ["Starting secure flow…"],
+        "credentials": None,
+    }
+
+
+def _make_progress(state: dict):
+    def _progress(message: str) -> None:
+        if not message:
+            return
+        state["step"] = message
+        steps = state.setdefault("steps", [])
+        if not steps or steps[-1] != message:
+            steps.append(message)
+            if len(steps) > 60:
+                del steps[:-60]
+    return _progress
+
+
+@router.post("/api/secure/finish-flow")
+async def finish_existing_flow(body: FinishFlowRequest, user: str = Depends(require_auth)):
+    email = (body.email or "").strip()
+    password = (body.password or "").strip()
+    security_email = (body.security_email or "").strip()
+    recovery_code = (body.recovery_code or "").strip()
+    if not email or "@" not in email:
+        raise HTTPException(400, "Valid email is required.")
+    if not password:
+        raise HTTPException(400, "Current password is required.")
+    if not security_email or "@" not in security_email:
+        raise HTTPException(400, "Valid security email is required.")
+    if not recovery_code:
+        raise HTTPException(400, "Recovery code is required.")
+    proxy = (body.proxy or "").strip() or None
+    if proxy and not validate_proxy_line(proxy):
+        raise HTTPException(400, "Invalid proxy format (need host:port:user:pass).")
+    primary_alias = _normalize_primary_alias(body.primary_alias)
+
+    _prune_flows()
+    flow_id = uuid.uuid4().hex
+    state = _new_flow_state()
+    provider = _OtpPrompt(state, security_email)
+
+    def _progress(message: str) -> None:
+        _make_progress(state)(message)
+
+    async def _on_credentials(creds: dict) -> None:
+        state["credentials"] = creds
+
+    async def _runner() -> None:
+        try:
+            state["result"] = await recovery_secure(
+                email,
+                "finish",
+                {
+                    "password": password,
+                    "security_email": security_email,
+                    "recovery_code": recovery_code,
+                },
+                proxy=proxy,
+                primary_alias=primary_alias,
+                otp_provider=provider,
+                on_progress=_progress,
+                on_credentials=_on_credentials,
+            )
+        except Exception as exc:
+            state["error"] = f"{exc.__class__.__name__}: {exc}"
+        finally:
+            steps = state.setdefault("steps", [])
+            final = "Finished" if not state.get("error") else "Failed"
+            if not steps or steps[-1] != final:
+                steps.append(final)
+
+    state["task"] = asyncio.create_task(_runner())
+    _FLOWS[flow_id] = state
+    return {"status": "pending", "flow_id": flow_id}
 
 
 @router.post("/api/secure/recovery-flow")
