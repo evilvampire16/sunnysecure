@@ -184,8 +184,8 @@ def _make_progress(state: dict):
         steps = state.setdefault("steps", [])
         if not steps or steps[-1] != message:
             steps.append(message)
-            if len(steps) > 60:
-                del steps[:-60]
+            if len(steps) > 120:
+                del steps[:-120]
     return _progress
 
 
@@ -293,8 +293,8 @@ async def secure_recovery_flow(body: RecoveryFlowRequest, user: str = Depends(re
         steps = state.setdefault("steps", [])
         if not steps or steps[-1] != message:
             steps.append(message)
-            if len(steps) > 60:
-                del steps[:-60]
+            if len(steps) > 120:
+                del steps[:-120]
 
     async def _runner() -> None:
         try:

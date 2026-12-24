@@ -19,5 +19,7 @@ async def logout_all(session: httpx.AsyncClient, apicanary: str):
     
     if remove.status_code == 200:
         print("[+] - Sucessfully Logout all devices")
+        return True
     else:
         print("[X] - Failed to logout of all devices")
+        return False

@@ -143,11 +143,19 @@ async def delete_aliases(
     security_email: str | None = None,
     account_email: str | None = None,
     password: str | None = None,
-) -> None:
+    on_progress=None,
+) -> dict:
     """Remove secondary aliases. Soft-skips if the manage page has no canary.
 
     ``keep_email`` — never remove this address (new primary / current login).
     """
+    def _progress(msg: str) -> None:
+        if on_progress:
+            try:
+                on_progress(msg)
+            except Exception:
+                pass
+
     from securing.utils.security.change_primary_alias import (
         _elevate_for_names_manage,
         _emails_from_manage,
@@ -188,7 +196,8 @@ async def delete_aliases(
             len(html or ""),
         )
         print("[~] - Skipping alias removal (manage page missing canary)")
-        return
+        _progress("Aliases: could not check (manage page missing canary)")
+        return {"found": 0, "removed": [], "failed": [], "error": "no canary"}
 
     if not emails:
         emails = _emails_from_manage(html)
@@ -208,10 +217,14 @@ async def delete_aliases(
 
     if not to_remove:
         print("[~] - No aliases to remove")
-        return
+        _progress("Aliases: none found (only primary remains)")
+        return {"found": 0, "removed": [], "failed": []}
 
     print(f"[~] - Found Aliases ({[a for a, _ in to_remove]})")
+    _progress(f"Aliases: found {len(to_remove)} removable alias(es) — removing…")
     removed = 0
+    removed_names: list[str] = []
+    failed_names: list[str] = []
     for alias, display in to_remove:
         ok = False
         for attempt in range(1, 3):
@@ -252,8 +265,12 @@ async def delete_aliases(
         if ok:
             print(f"[+] - Removed {alias}")
             removed += 1
+            removed_names.append(alias)
+            _progress(f"Alias removed: {alias}")
         else:
             print(f"[X] - Failed to remove alias ({alias})")
+            failed_names.append(alias)
+            _progress(f"Alias removal failed: {alias}")
 
         html, canary, _ = await _get_manage(session)
 
@@ -261,3 +278,8 @@ async def delete_aliases(
         print(f"[+] - Removed {removed} foreign alias(es)")
     elif to_remove:
         print("[X] - Failed to remove foreign aliases")
+    summary = f"Aliases: removed {removed} of {len(to_remove)}"
+    if failed_names:
+        summary += f" ({len(failed_names)} failed)"
+    _progress(summary)
+    return {"found": len(to_remove), "removed": removed_names, "failed": failed_names}
