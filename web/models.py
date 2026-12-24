@@ -36,6 +36,9 @@ class ProxySettingsRequest(BaseModel):
     assignments: dict[str, str] = {}
     labels: dict[str, str] = {}
 
+class DomainSettingsRequest(BaseModel):
+    domain: str
+
 class PasswordRequest(BaseModel):
     email: str
     password: str

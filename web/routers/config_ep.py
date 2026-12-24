@@ -1,12 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException
 from web.config import require_auth, get_config
-from web.models import ProxySettingsRequest
+from web.models import ProxySettingsRequest, DomainSettingsRequest
 from securing.utils.proxy import validate_proxy_line
 import json
+import re
 
 router = APIRouter()
 
 VALID_PROXY_SCHEMES = {"http", "https", "socks5", "socks5h"}
+_DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$", re.I)
 
 @router.get("/api/config")
 def handle_get_config(user: str = Depends(require_auth)):
@@ -15,6 +17,20 @@ def handle_get_config(user: str = Depends(require_auth)):
     return {
         "domain": cfg["domain"]
     }
+
+
+@router.put("/api/config/domain")
+def save_domain_settings(body: DomainSettingsRequest, user: str = Depends(require_auth)):
+    domain = (body.domain or "").strip().lower().rstrip(".")
+    if not _DOMAIN_RE.fullmatch(domain):
+        raise HTTPException(400, "Invalid domain. Use a hostname like yourdomain.com (no scheme or path).")
+
+    config = get_config()["main"]
+    config["domain"] = domain
+    with open("config/config.json", "w") as f:
+        json.dump(config, f, indent=2)
+
+    return {"ok": True, "domain": domain}
 
 
 @router.get("/api/settings/proxy")

@@ -400,7 +400,12 @@ async def recovery_secure(
                 security_email = str(security_email).strip()
                 print(f"[+] - Using provided security email ({security_email})")
             else:
-                security_email = f"{sname}@{config['domain']}"
+                try:
+                    with open("config/config.json", "r") as _cfg_f:
+                        _domain = (json.load(_cfg_f).get("domain") or config["domain"]).strip()
+                except Exception:
+                    _domain = config["domain"]
+                security_email = f"{sname}@{_domain}"
                 print(f"[+] - Generated Security Email ({security_email})")
 
                 with DBConnection() as database:

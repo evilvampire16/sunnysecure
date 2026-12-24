@@ -20,6 +20,7 @@ def get_bot_config(user: str = Depends(require_auth)):
 
     data = {
         "owners": config["owners"],
+        "domain": config.get("domain", ""),
         "autosecure": config["autosecure"],
         "discord": discord,
         "bot_token": tokens.get("bot_token", ""),

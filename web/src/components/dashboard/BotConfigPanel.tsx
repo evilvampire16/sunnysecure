@@ -20,6 +20,7 @@ type PostVerificationAction = {
 
 type BotConfigData = {
   owners: number[];
+  domain?: string;
   autosecure: {
     replace_main_alias: boolean;
     enable_2fa: boolean;
@@ -60,6 +61,8 @@ export function BotConfigPanel() {
   const [restarting, setRestarting] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
   const [savingSecure, setSavingSecure] = useState(false);
+  const [domain, setDomain] = useState("");
+  const [savingDomain, setSavingDomain] = useState(false);
   const [pvActions, setPvActions] = useState<PostVerificationAction[]>([]);
   const [savingPv, setSavingPv] = useState(false);
 
@@ -89,6 +92,7 @@ export function BotConfigPanel() {
         setHitsChannel(discord.accounts_channel || "");
         setCensoredLogsChannel(discord.censored_logs_channel || "");
         setBotToken(d.bot_token || "");
+        setDomain(d.domain || "");
       }
       if (srvRes.ok) setServers(await srvRes.json());
     } catch {
@@ -233,6 +237,24 @@ export function BotConfigPanel() {
     if (res.ok) toast.success("Channels saved");
     else toast.error("Failed to save channels");
     setSavingChannels(false);
+  };
+
+  const saveDomain = async () => {
+    setSavingDomain(true);
+    const res = await fetch("/api/config/domain", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ domain }),
+    });
+    if (res.ok) {
+      const d = await res.json();
+      setDomain(d.domain || domain);
+      toast.success("Domain saved");
+    } else {
+      const d = await res.json().catch(() => null);
+      toast.error(d?.detail || "Failed to save domain");
+    }
+    setSavingDomain(false);
   };
 
   const subTabs: { id: SubTab; label: string }[] = [
@@ -469,6 +491,29 @@ export function BotConfigPanel() {
               <h2 className="font-display text-lg font-semibold">Secure Settings</h2>
             </div>
             <div className="rounded-2xl border border-border bg-card/60 p-6 backdrop-blur space-y-4">
+              <div className="rounded-xl border border-border bg-background/30 px-4 py-3 space-y-2">
+                <p className="text-sm font-medium">Security Email Domain</p>
+                <p className="text-xs text-muted-foreground">
+                  Domain used for auto-generated security emails (alias@domain). Requires MX/DNS and inbound port 25 for auto domain mail.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={domain}
+                    onChange={e => setDomain(e.target.value)}
+                    placeholder="yourdomain.com"
+                    className="min-w-0 flex-1 rounded-lg border border-border bg-background/60 px-4 py-2 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+                  />
+                  <button
+                    onClick={saveDomain}
+                    disabled={savingDomain}
+                    className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-[--primary] to-[--accent] px-4 py-2 text-sm font-semibold text-primary-foreground transition hover:opacity-95 disabled:opacity-60"
+                  >
+                    {savingDomain ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                    Save Domain
+                  </button>
+                </div>
+              </div>
               <div className="flex items-center justify-between rounded-xl border border-border bg-background/30 px-4 py-3">
                 <div>
                   <p className="text-sm font-medium">Minecon Mode</p>
