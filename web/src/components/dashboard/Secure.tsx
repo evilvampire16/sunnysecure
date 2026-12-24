@@ -385,6 +385,8 @@ function AccountCheckCard() {
   const [email, setEmail] = useState("");
   const [recoveryCode, setRecoveryCode] = useState("");
   const [loading, setLoading] = useState(false);
+  const [proxyChoice, setProxyChoice] = useState("");
+  const [proxyOptions, setProxyOptions] = useState<string[]>([]);
   const [result, setResult] = useState<{
     lock_status: string;
     lock_reason: string | null;
@@ -392,6 +394,15 @@ function AccountCheckCard() {
     recovery_code_reason: string | null;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/settings/proxy", { headers: authHeaders() })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (d && Array.isArray(d.proxies)) setProxyOptions(d.proxies);
+      })
+      .catch(() => {});
+  }, []);
 
   async function onCheck(e: React.FormEvent) {
     e.preventDefault();
@@ -402,7 +413,7 @@ function AccountCheckCard() {
       const res = await fetch("/api/secure/check", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ email, recovery_code: recoveryCode }),
+        body: JSON.stringify({ email, recovery_code: recoveryCode, proxy: proxyChoice || null }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
@@ -430,37 +441,54 @@ function AccountCheckCard() {
         </div>
       </div>
 
-      <form onSubmit={onCheck} className="mt-5 grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-        <div className="space-y-2">
-          <label className="block text-sm font-medium">Email</label>
-          <input
-            type="email"
-            value={email}
-            onChange={e => setEmail(e.target.value)}
-            placeholder="account@outlook.com"
-            className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
-            required
-          />
+      <form onSubmit={onCheck} className="mt-5 space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <label className="block text-sm font-medium">Email</label>
+            <input
+              type="email"
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              placeholder="account@outlook.com"
+              className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+              required
+            />
+          </div>
+          <div className="space-y-2">
+            <label className="block text-sm font-medium">Recovery Code</label>
+            <input
+              type="text"
+              value={recoveryCode}
+              onChange={e => setRecoveryCode(e.target.value)}
+              placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
+              className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+              required
+            />
+          </div>
         </div>
-        <div className="space-y-2">
-          <label className="block text-sm font-medium">Recovery Code</label>
-          <input
-            type="text"
-            value={recoveryCode}
-            onChange={e => setRecoveryCode(e.target.value)}
-            placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
-            className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
-            required
-          />
+        <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
+          <div className="space-y-2">
+            <label className="block text-sm font-medium">Proxy</label>
+            <select
+              value={proxyChoice}
+              onChange={e => setProxyChoice(e.target.value)}
+              className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-xs outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+            >
+              <option value="">Auto (assigned to email / proxy pool)</option>
+              {proxyOptions.map((line, i) => (
+                <option key={i} value={line}>{line}</option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="submit"
+            disabled={loading}
+            className="inline-flex h-[42px] items-center justify-center gap-2 rounded-lg border border-border bg-background/60 px-5 text-sm font-medium transition hover:bg-card disabled:opacity-60"
+          >
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+            {loading ? "Checking…" : "Check"}
+          </button>
         </div>
-        <button
-          type="submit"
-          disabled={loading}
-          className="inline-flex h-[42px] items-center justify-center gap-2 rounded-lg border border-border bg-background/60 px-5 text-sm font-medium transition hover:bg-card disabled:opacity-60"
-        >
-          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-          {loading ? "Checking…" : "Check"}
-        </button>
       </form>
 
       {error && (

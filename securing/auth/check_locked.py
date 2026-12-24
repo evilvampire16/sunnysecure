@@ -4,12 +4,18 @@ import logging
 log = logging.getLogger(__name__)
 
 
-async def check_locked(email: str) -> dict | None:
+async def check_locked(email: str, *, proxy_line: str | None = None) -> dict | None:
     
     # Times out sometimes...
     try:
+        from securing.utils.proxy import build_proxy_url
 
-        async with httpx.AsyncClient(timeout=None) as session:
+        proxy_url = build_proxy_url(email=email, proxy_line=proxy_line)
+        client_kwargs: dict = {"timeout": None}
+        if proxy_url:
+            client_kwargs["proxy"] = proxy_url
+
+        async with httpx.AsyncClient(**client_kwargs) as session:
 
             lockedInfo = await session.post(
                 url = "https://support.microsoft.com/nl-NL/api/contactus/v1/ExecuteAlchemySAFAction?SourceApp=soc2",

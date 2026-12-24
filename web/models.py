@@ -26,6 +26,7 @@ class OtpSubmitRequest(BaseModel):
 class AccountCheckRequest(BaseModel):
     email: str
     recovery_code: str
+    proxy: str | None = None
 
 class ProxySettingsRequest(BaseModel):
     enabled: bool

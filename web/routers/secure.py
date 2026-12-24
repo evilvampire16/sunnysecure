@@ -103,11 +103,15 @@ async def check_account_readonly(body: AccountCheckRequest, user: str = Depends(
     if not recovery_code:
         raise HTTPException(400, "Recovery code is required.")
 
-    lock_info = await check_locked(email)
+    proxy = (body.proxy or "").strip() or None
+    if proxy and not validate_proxy_line(proxy):
+        raise HTTPException(400, "Invalid proxy format (need host:port:user:pass).")
+
+    lock_info = await check_locked(email, proxy_line=proxy)
     lock_reason = lock_reason_from_check_api(lock_info)
     lock_status = "locked" if lock_reason else ("clear" if lock_info is not None else "unknown")
 
-    rc_status, rc_reason = await check_recovery_code_valid(email, recovery_code)
+    rc_status, rc_reason = await check_recovery_code_valid(email, recovery_code, proxy_line=proxy)
 
     return {
         "email": email,
