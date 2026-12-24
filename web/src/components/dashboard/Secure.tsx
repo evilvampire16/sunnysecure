@@ -1,5 +1,5 @@
 import { useState, useContext, useEffect, useRef } from "react";
-import { KeyRound, Fingerprint, Layers, FileKey, ShieldCheck, ArrowLeft, Loader2, ChevronRight } from "lucide-react";
+import { KeyRound, Fingerprint, Layers, FileKey, ShieldCheck, ArrowLeft, Loader2, ChevronRight, Eye, EyeOff } from "lucide-react";
 import { toast } from "sonner";
 import { NotificationContext, authHeaders } from "./context";
 
@@ -46,6 +46,7 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
   const [customSecurityEmail, setCustomSecurityEmail] = useState("");
   const [passMode, setPassMode] = useState<"random" | "manual">("random");
   const [manualPassword, setManualPassword] = useState("");
+  const [showManualPassword, setShowManualPassword] = useState(false);
   const [proxyChoice, setProxyChoice] = useState("");
   const [proxyOptions, setProxyOptions] = useState<string[]>([]);
   const [proxyLabels, setProxyLabels] = useState<Record<string, string>>({});
@@ -306,15 +307,25 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
                       <option value="manual">Enter password manually</option>
                     </select>
                     {passMode === "manual" && (
-                      <input
-                        type="password"
-                        value={manualPassword}
-                        onChange={e => setManualPassword(e.target.value)}
-                        placeholder="Minimum 8 characters"
-                        minLength={8}
-                        className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
-                        required
-                      />
+                      <div className="relative">
+                        <input
+                          type={showManualPassword ? "text" : "password"}
+                          value={manualPassword}
+                          onChange={e => setManualPassword(e.target.value)}
+                          placeholder="Minimum 8 characters"
+                          minLength={8}
+                          className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 pr-11 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+                          required
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowManualPassword(v => !v)}
+                          aria-label={showManualPassword ? "Hide password" : "Show password"}
+                          className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-md text-muted-foreground transition hover:bg-card hover:text-foreground"
+                        >
+                          {showManualPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
