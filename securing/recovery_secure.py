@@ -181,6 +181,7 @@ async def _secure_after_password_login(
         recovery=False,
         account_info=account_info,
         command=True,
+        requested_primary_alias=rextra.get("primary_alias"),
     )
 
     reject = rejection_reason(secured)
@@ -328,6 +329,7 @@ async def recovery_secure(
     *,
     security_email: str | None = None,
     new_password: str | None = None,
+    primary_alias: str | None = None,
     proxy: str | None = None,
     otp_provider=None,
 ) -> dict:
@@ -590,6 +592,8 @@ async def recovery_secure(
                     "password": password,
                     "recovery_code": new_recovery_code,
                 }
+                if primary_alias:
+                    rextra["primary_alias"] = primary_alias
 
                 # OTP-first after RecoverUser. Password login right after recover
                 # often triggers MS "unusual sign-in" / confirm interrupts that
@@ -671,6 +675,7 @@ async def recovery_secure(
                         recovery=False,
                         rextra=rextra,
                         command=True,
+                        primary_alias=primary_alias,
                     )
 
                 print("[~] - Logging in via security-email OTP (password is fallback)...")
@@ -761,6 +766,7 @@ async def recovery_secure(
                                             "security_email": security_email,
                                             "password": forced_pwd,
                                             "recovery_code": new_recovery_code,
+                                            **({"primary_alias": primary_alias} if primary_alias else {}),
                                         },
                                         elapsed=time() - initialTime,
                                     )

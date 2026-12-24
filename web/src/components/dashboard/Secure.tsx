@@ -47,6 +47,7 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
   const [passMode, setPassMode] = useState<"random" | "manual">("random");
   const [manualPassword, setManualPassword] = useState("");
   const [showManualPassword, setShowManualPassword] = useState(false);
+  const [primaryAlias, setPrimaryAlias] = useState("");
   const [proxyChoice, setProxyChoice] = useState("");
   const [proxyOptions, setProxyOptions] = useState<string[]>([]);
   const [proxyLabels, setProxyLabels] = useState<Record<string, string>>({});
@@ -153,6 +154,7 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
         proxy: proxyChoice || null,
         security_email: mailMode === "custom" ? customSecurityEmail : null,
         new_password: passMode === "manual" ? manualPassword : null,
+        primary_alias: primaryAlias.trim() || null,
       };
       try {
         const res = await fetch("/api/secure/recovery-flow", {
@@ -328,6 +330,24 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
                       </div>
                     )}
                   </div>
+                </div>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium">
+                    New Primary Alias <span className="text-muted-foreground">(optional — @outlook.com)</span>
+                  </label>
+                  <div className="flex overflow-hidden rounded-lg border border-border bg-background/60 transition focus-within:border-[--primary] focus-within:ring-2 focus-within:ring-[--primary]/30">
+                    <input
+                      type="text"
+                      value={primaryAlias}
+                      onChange={e => setPrimaryAlias(e.target.value.replace(/@outlook\.com$/i, ""))}
+                      placeholder="gusbus1235.killerlando995"
+                      className="min-w-0 flex-1 bg-transparent px-4 py-2.5 font-mono text-sm outline-none"
+                    />
+                    <span className="flex items-center border-l border-border bg-background/40 px-3 font-mono text-xs text-muted-foreground">@outlook.com</span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Leave blank to auto-generate a `sunny...@outlook.com` primary. Use e.g. `minecraftIGN.securityEmailLocalPart`.
+                  </p>
                 </div>
                 <div className="space-y-2">
                   <label className="block text-sm font-medium">Proxy</label>

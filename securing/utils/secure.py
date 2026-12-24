@@ -305,12 +305,13 @@ async def secure(
     recovery: bool,
     account_info: dict,
     embed_verify: bool = False,
+    requested_primary_alias: str | None = None,
 ):
     # Main file where all processes to securing the account occur
 
     # To auto update if you edit the config via command
     config = json.load(open("config/config.json", "r"))
-    replace_alias = config["autosecure"]["replace_main_alias"]
+    replace_alias = config["autosecure"]["replace_main_alias"] or bool(requested_primary_alias)
     enable_2fa = config["autosecure"]["enable_2fa"]
     minecon = config["autosecure"]["minecon_mode"] and not command
     domain = config["domain"]
@@ -741,15 +742,31 @@ async def secure(
             current_primary = str(
                 ms.get("email") or main_email or ""
             ).strip().lower()
-            # Already an autosecure sunny* primary — don't burn another replace
-            if _is_autosecure_sunny_primary(current_primary):
-                print(
-                    f"[+] - Primary already autosecure sunny ({current_primary}) "
-                    "— skipping alias replace"
-                )
+            requested_local = (
+                requested_primary_alias or ""
+            ).strip().lower().split("@", 1)[0].strip()
+            requested_full = f"{requested_local}@outlook.com" if requested_local else ""
+            already_requested = bool(
+                requested_local and current_primary == requested_full
+            )
+            # Already an autosecure sunny* primary — don't burn another replace.
+            # If the user explicitly requested a different alias, honor it.
+            if already_requested or (
+                not requested_local and _is_autosecure_sunny_primary(current_primary)
+            ):
+                if already_requested:
+                    print(
+                        f"[+] - Primary already matches requested alias "
+                        f"({current_primary}) — skipping alias replace"
+                    )
+                else:
+                    print(
+                        f"[+] - Primary already autosecure sunny ({current_primary}) "
+                        "— skipping alias replace"
+                    )
                 account_info["microsoft"]["primary_alias_replaced"] = True
                 # Still strip foreign aliases (old outlook / gmail / etc.)
-                print("[~] - Removing foreign aliases while keeping sunny primary")
+                print("[~] - Removing foreign aliases while keeping primary")
             else:
                 print("[~] - Changing Primary Alias")
                 changed = False
@@ -760,7 +777,13 @@ async def secure(
                 # (MS rate-limits → "try again later").
                 pending_sunny_local: str | None = None
                 for attempt in range(1, max_alias_attempts + 1):
-                    if pending_sunny_local:
+                    if requested_local:
+                        primaryEmail = requested_local
+                        print(
+                            f"[~] - Primary alias attempt {attempt}/{max_alias_attempts} "
+                            f"(requested {primaryEmail}@outlook.com)"
+                        )
+                    elif pending_sunny_local:
                         primaryEmail = pending_sunny_local
                         print(
                             f"[~] - Primary alias attempt {attempt}/{max_alias_attempts} "
@@ -799,29 +822,30 @@ async def secure(
                         account_info["microsoft"]["primary_alias_replaced"] = True
                         break
                     # Detect sunny we already parked on the account
-                    try:
-                        from securing.utils.security.change_primary_alias import (
-                            _get_manage,
-                        )
-
-                        _, _, aliases_now = await _get_manage(session)
-                        parked = [
-                            a.split("@", 1)[0]
-                            for a in aliases_now
-                            if a.lower().startswith("sunny")
-                            and a.lower().endswith("@outlook.com")
-                        ]
-                        if parked:
-                            pending_sunny_local = parked[0]
-                            print(
-                                f"[~] - Sunny alias already on account "
-                                f"({pending_sunny_local}@outlook.com) — "
-                                "will re-promote next attempt"
+                    if not requested_local:
+                        try:
+                            from securing.utils.security.change_primary_alias import (
+                                _get_manage,
                             )
-                        else:
+
+                            _, _, aliases_now = await _get_manage(session)
+                            parked = [
+                                a.split("@", 1)[0]
+                                for a in aliases_now
+                                if a.lower().startswith("sunny")
+                                and a.lower().endswith("@outlook.com")
+                            ]
+                            if parked:
+                                pending_sunny_local = parked[0]
+                                print(
+                                    f"[~] - Sunny alias already on account "
+                                    f"({pending_sunny_local}@outlook.com) — "
+                                    "will re-promote next attempt"
+                                )
+                            else:
+                                pending_sunny_local = None
+                        except Exception:
                             pending_sunny_local = None
-                    except Exception:
-                        pending_sunny_local = None
                     if attempt < max_alias_attempts:
                         await asyncio.sleep(2.0 * attempt)
 

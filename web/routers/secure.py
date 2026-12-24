@@ -14,6 +14,7 @@ from securing.auth.account_status import lock_reason_from_check_api
 from securing.utils.security.recovery import check_recovery_code_valid
 from securing.utils.proxy import validate_proxy_line
 import asyncio
+import re
 import time
 import uuid
 
@@ -21,6 +22,24 @@ router = APIRouter()
 
 _FLOWS: dict[str, dict] = {}
 _FLOW_TTL_SECONDS = 3600
+_PRIMARY_ALIAS_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}[a-z0-9]$")
+
+
+def _normalize_primary_alias(raw: str | None) -> str | None:
+    value = (raw or "").strip().lower()
+    if not value:
+        return None
+    if "@" in value:
+        local, _, domain = value.partition("@")
+        if domain != "outlook.com":
+            raise HTTPException(400, "Primary alias must be a local name or end with @outlook.com.")
+        value = local
+    if not _PRIMARY_ALIAS_RE.fullmatch(value):
+        raise HTTPException(
+            400,
+            "Invalid primary alias. Use 2-64 characters: letters, numbers, dots, hyphens, underscores; start/end with letter or number.",
+        )
+    return value
 
 
 class _OtpPrompt:
@@ -143,6 +162,8 @@ async def secure_recovery_flow(body: RecoveryFlowRequest, user: str = Depends(re
     if new_password and len(new_password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters.")
 
+    primary_alias = _normalize_primary_alias(body.primary_alias)
+
     _prune_flows()
     flow_id = uuid.uuid4().hex
     state: dict = {
@@ -163,6 +184,7 @@ async def secure_recovery_flow(body: RecoveryFlowRequest, user: str = Depends(re
                 security_email=security_email,
                 new_password=new_password,
                 proxy=proxy,
+                primary_alias=primary_alias,
                 otp_provider=provider,
             )
         except Exception as exc:
@@ -205,6 +227,7 @@ async def submit_recovery_flow_otp(
 @router.post("/api/secure/recovery")
 async def secure_recovery(body: RecoveryRequest, user: str = Depends(require_auth)):
     try:
+        primary_alias = _normalize_primary_alias(body.primary_alias)
         result = await recovery_secure(
             body.email,
             "rcode",
@@ -212,6 +235,7 @@ async def secure_recovery(body: RecoveryRequest, user: str = Depends(require_aut
             security_email=(body.security_email or "").strip() or None,
             new_password=(body.new_password or "").strip() or None,
             proxy=(body.proxy or "").strip() or None,
+            primary_alias=primary_alias,
         )
         if result is None:
             raise HTTPException(400, detail="Invalid Recovery Code")

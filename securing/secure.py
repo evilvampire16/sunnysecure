@@ -115,7 +115,7 @@ def _step(msg: str) -> None:
     logging.info(msg)
 
 
-async def startSecuringAccount(session: httpx.AsyncClient, email, device = None, code = None, recovery = True, ppft = None, rextra= None, command = False, embed_verify: bool = False):
+async def startSecuringAccount(session: httpx.AsyncClient, email, device = None, code = None, recovery = True, ppft = None, rextra= None, command = False, embed_verify: bool = False, primary_alias: str | None = None):
     # Handles the data to be displayed in embeds to discord
 
     account = {
@@ -256,6 +256,7 @@ async def startSecuringAccount(session: httpx.AsyncClient, email, device = None,
                         account_info=account,
                         command=command,
                         embed_verify=embed_verify,
+                        requested_primary_alias=primary_alias,
                     )
                     last_secure_exc = None
                     break
