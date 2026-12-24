@@ -27,6 +27,7 @@ def get_proxy_settings(user: str = Depends(require_auth)):
         "scheme": proxy.get("scheme") or "http",
         "proxies": list(proxy.get("proxies") or []),
         "assignments": dict(proxy.get("assignments") or {}),
+        "labels": dict(proxy.get("labels") or {}),
     }
 
 
@@ -53,6 +54,12 @@ def save_proxy_settings(body: ProxySettingsRequest, user: str = Depends(require_
             raise HTTPException(400, f"Invalid proxy for {key} (need host:port:user:pass)")
         assignments[key] = value
 
+    labels: dict[str, str] = {}
+    for line in proxies:
+        label = (body.labels.get(line) or "").strip()
+        if label:
+            labels[line] = label[:60]
+
     config = get_config()["main"]
     proxy = config.setdefault("proxy", {})
     proxy["enabled"] = bool(body.enabled)
@@ -60,6 +67,7 @@ def save_proxy_settings(body: ProxySettingsRequest, user: str = Depends(require_
     proxy["scheme"] = scheme
     proxy["proxies"] = proxies
     proxy["assignments"] = assignments
+    proxy["labels"] = labels
 
     with open("config/config.json", "w") as f:
         json.dump(config, f, indent=2)
@@ -71,4 +79,5 @@ def save_proxy_settings(body: ProxySettingsRequest, user: str = Depends(require_
         "scheme": proxy["scheme"],
         "proxies": proxy["proxies"],
         "assignments": proxy["assignments"],
+        "labels": proxy["labels"],
     }

@@ -34,6 +34,7 @@ class ProxySettingsRequest(BaseModel):
     scheme: str = "http"
     proxies: list[str] = []
     assignments: dict[str, str] = {}
+    labels: dict[str, str] = {}
 
 class PasswordRequest(BaseModel):
     email: str

@@ -9,6 +9,7 @@ type ProxySettings = {
   scheme: string;
   proxies: string[];
   assignments: Record<string, string>;
+  labels: Record<string, string>;
 };
 
 type AssignmentRow = { email: string; proxy: string };
@@ -21,6 +22,7 @@ export function ProxyPanel() {
   const [scheme, setScheme] = useState("http");
   const [proxiesText, setProxiesText] = useState("");
   const [assignments, setAssignments] = useState<AssignmentRow[]>([]);
+  const [labels, setLabels] = useState<Record<string, string>>({});
 
   useEffect(() => {
     fetch("/api/settings/proxy", { headers: authHeaders() })
@@ -31,6 +33,7 @@ export function ProxyPanel() {
         setRotateSsid(!!d.rotate_ssid);
         setScheme(d.scheme || "http");
         setProxiesText((d.proxies || []).join("\n"));
+        setLabels(d.labels || {});
         setAssignments(
           Object.entries(d.assignments || {}).map(([email, proxy]) => ({ email, proxy })),
         );
@@ -55,6 +58,11 @@ export function ProxyPanel() {
         assignments
           .map((row) => [row.email.trim().toLowerCase(), row.proxy.trim()] as const)
           .filter(([email, proxy]) => email && proxy),
+      ),
+      labels: Object.fromEntries(
+        proxyLines
+          .map((line) => [line, (labels[line] || "").trim()] as const)
+          .filter(([, label]) => label),
       ),
     };
     const res = await fetch("/api/settings/proxy", {
@@ -152,6 +160,29 @@ export function ProxyPanel() {
             className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-xs outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
           />
         </div>
+
+        {proxyLines.length > 0 && (
+          <div className="space-y-2">
+            <label className="block text-sm font-medium">
+              Proxy Labels <span className="text-muted-foreground">(optional — shown in dropdowns so you know which account/proxy this is)</span>
+            </label>
+            <div className="space-y-2">
+              {proxyLines.map((line, i) => (
+                <div key={i} className="flex flex-col gap-2 rounded-lg border border-border bg-background/30 p-3 sm:flex-row sm:items-center">
+                  <span className="min-w-0 flex-1 break-all font-mono text-[11px] text-muted-foreground">{line}</span>
+                  <input
+                    type="text"
+                    value={labels[line] || ""}
+                    onChange={(e) => setLabels((prev) => ({ ...prev, [line]: e.target.value }))}
+                    placeholder="e.g. account@outlook.com / seller name"
+                    maxLength={60}
+                    className="w-full rounded-lg border border-border bg-background/60 px-3 py-2 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30 sm:w-72"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="flex justify-end">
           <button

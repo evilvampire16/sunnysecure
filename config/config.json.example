@@ -50,7 +50,8 @@
     "rotate_ssid": true,
     "scheme": "http",
     "proxies": [],
-    "assignments": {}
+    "assignments": {},
+    "labels": {}
   },
   "mail": {
     "discord_webhook_all": "",

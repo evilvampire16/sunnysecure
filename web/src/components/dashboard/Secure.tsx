@@ -19,6 +19,20 @@ const methods: {
   { id: "password-bulk", title: "Password + Secret", description: "Secure multiple accounts via pwd and secret", icon: FileKey, bulk: true, needs2FA: true },
 ];
 
+function formatProxyOption(
+  line: string,
+  labels: Record<string, string>,
+  assignments: Record<string, string>,
+) {
+  const parts = line.split(":");
+  const endpoint = parts.length >= 2 ? `${parts[0]}:${parts[1]}` : line;
+  const assigned = Object.entries(assignments || {})
+    .filter(([, value]) => value === line)
+    .map(([email]) => email);
+  const tag = (labels[line] || "").trim() || (assigned.length ? assigned.join(", ") : "");
+  return tag ? `${tag} — ${endpoint}` : endpoint;
+}
+
 function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBack: () => void }) {
   const { addNotification } = useContext(NotificationContext);
   const [loading, setLoading] = useState(false);
@@ -34,6 +48,8 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
   const [manualPassword, setManualPassword] = useState("");
   const [proxyChoice, setProxyChoice] = useState("");
   const [proxyOptions, setProxyOptions] = useState<string[]>([]);
+  const [proxyLabels, setProxyLabels] = useState<Record<string, string>>({});
+  const [proxyAssignments, setProxyAssignments] = useState<Record<string, string>>({});
   const [domain, setDomain] = useState("");
   const [flowId, setFlowId] = useState<string | null>(null);
   const [otpRequired, setOtpRequired] = useState(false);
@@ -48,6 +64,8 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
       .then((res) => (res.ok ? res.json() : null))
       .then((d) => {
         if (d && Array.isArray(d.proxies)) setProxyOptions(d.proxies);
+        if (d && d.labels) setProxyLabels(d.labels);
+        if (d && d.assignments) setProxyAssignments(d.assignments);
       })
       .catch(() => {});
     fetch("/api/config", { headers: authHeaders() })
@@ -309,7 +327,7 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
                   >
                     <option value="">Auto (assigned to email / proxy pool)</option>
                     {proxyOptions.map((line, i) => (
-                      <option key={i} value={line}>{line}</option>
+                      <option key={i} value={line}>{formatProxyOption(line, proxyLabels, proxyAssignments)}</option>
                     ))}
                   </select>
                   {mailMode === "custom" && (
@@ -387,7 +405,10 @@ function AccountCheckCard() {
   const [loading, setLoading] = useState(false);
   const [proxyChoice, setProxyChoice] = useState("");
   const [proxyOptions, setProxyOptions] = useState<string[]>([]);
+  const [proxyLabels, setProxyLabels] = useState<Record<string, string>>({});
+  const [proxyAssignments, setProxyAssignments] = useState<Record<string, string>>({});
   const [result, setResult] = useState<{
+    locked: boolean;
     lock_status: string;
     lock_reason: string | null;
     recovery_code_status: string;
@@ -400,6 +421,8 @@ function AccountCheckCard() {
       .then((res) => (res.ok ? res.json() : null))
       .then((d) => {
         if (d && Array.isArray(d.proxies)) setProxyOptions(d.proxies);
+        if (d && d.labels) setProxyLabels(d.labels);
+        if (d && d.assignments) setProxyAssignments(d.assignments);
       })
       .catch(() => {});
   }, []);
@@ -476,7 +499,7 @@ function AccountCheckCard() {
             >
               <option value="">Auto (assigned to email / proxy pool)</option>
               {proxyOptions.map((line, i) => (
-                <option key={i} value={line}>{line}</option>
+                <option key={i} value={line}>{formatProxyOption(line, proxyLabels, proxyAssignments)}</option>
               ))}
             </select>
           </div>
