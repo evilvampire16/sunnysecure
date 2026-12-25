@@ -105,16 +105,33 @@ function nameChangeStatus(raw: unknown): string {
 
 function CapeThumb({ url, alias }: { url?: string; alias: string }) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!url) { setFailed(true); return; }
+    setFailed(false);
+    const img = new Image();
+    img.onerror = () => setFailed(true);
+    img.src = url;
+    return () => { img.onload = null; img.onerror = null; };
+  }, [url]);
   if (!url || failed) {
     return <Shirt className="h-4 w-4 text-muted-foreground" />;
   }
+  // Cape textures are 64x32 sheets; the visible cape front is the 10x16
+  // region at (1, 1). Crop it instead of showing the raw texture sheet.
   return (
-    <img
-      src={url}
-      alt={alias}
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className="h-full w-full object-contain"
+    <div
+      role="img"
+      aria-label={alias}
+      title={alias}
+      style={{
+        height: 36,
+        aspectRatio: "10 / 16",
+        backgroundImage: `url("${url}")`,
+        backgroundSize: "640% 200%",
+        backgroundPosition: "1.852% 6.25%",
+        backgroundRepeat: "no-repeat",
+        imageRendering: "pixelated",
+      }}
     />
   );
 }
