@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { useNotifications, authHeaders } from "./context";
 import type { EmailEntry, EmailMessage } from "./types";
-import { AccountSummaryPanel, PurchasesPanel } from "./AccountInsights";
+import { AccountSummaryPanel, PurchasesPanel, SkinHead } from "./AccountInsights";
 
 export type Account = {
   account_id: string;
@@ -1171,6 +1171,7 @@ export function AccountDetail({
 
 export function Accounts() {
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [mcProfiles, setMcProfiles] = useState<Record<string, any>>({});
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Account | null>(null);
   const [showHits, setShowHits] = useState(false);
@@ -1247,6 +1248,21 @@ export function Accounts() {
           }
           prevCount.current = data.length;
           setAccounts(data);
+          const ids = data.map((a: Account) => a.account_id).filter(Boolean);
+          if (ids.length) {
+            fetch("/api/accounts/minecraft-profiles", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...authHeaders() },
+              body: JSON.stringify({ account_ids: ids }),
+            })
+              .then(r => (r.ok ? r.json() : null))
+              .then(pd => {
+                if (pd?.profiles) {
+                  setMcProfiles(prev => ({ ...prev, ...pd.profiles }));
+                }
+              })
+              .catch(() => {});
+          }
         });
     load();
     const interval = setInterval(load, 10000);
@@ -1724,12 +1740,10 @@ export function Accounts() {
                         )}
                       </button>
                     )}
-                    <img
-                      src={`https://mc-heads.net/player/${a.mc_name || "MHF_Steve"}`}
-                      alt={a.mc_name}
+                    <SkinHead
+                      profile={mcProfiles[a.account_id]}
+                      name={a.mc_name}
                       className="db-acct-skin"
-                      draggable={false}
-                      onError={(e) => { (e.target as HTMLImageElement).src = "https://mc-heads.net/player/MHF_Steve"; }}
                     />
                     <span className="db-acct-time">{a.secured_at?.slice(0, 10) ?? "—"}</span>
                   </div>

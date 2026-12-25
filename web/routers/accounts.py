@@ -30,6 +30,46 @@ class CatalogRequest(BaseModel):
     product_ids: list[str] = Field(default_factory=list)
 
 
+class MinecraftProfilesRequest(BaseModel):
+    account_ids: list[str] = Field(default_factory=list)
+
+
+_MC_PROFILE_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+@router.post("/api/accounts/minecraft-profiles")
+async def accounts_minecraft_profiles(body: MinecraftProfilesRequest, user: str = Depends(require_auth)):
+    ids = []
+    for aid in body.account_ids:
+        s = str(aid or "").strip()
+        if s and s not in ids:
+            ids.append(s)
+    ids = ids[:100]
+    if not ids:
+        return {"profiles": {}}
+
+    sem = asyncio.Semaphore(8)
+    now = time.time()
+
+    async def one(aid: str):
+        cached = _MC_PROFILE_CACHE.get(aid)
+        if cached and now - cached[0] < 300:
+            return aid, cached[1]
+        try:
+            async with sem:
+                prof = await account_minecraft_profile(aid, user)
+            if isinstance(prof, dict):
+                _MC_PROFILE_CACHE[aid] = (now, prof)
+            return aid, prof
+        except HTTPException:
+            return aid, None
+        except Exception:
+            return aid, None
+
+    pairs = await asyncio.gather(*(one(aid) for aid in ids))
+    return {"profiles": {aid: prof for aid, prof in pairs if prof}}
+
+
 @router.post("/api/catalog/products")
 async def catalog_products(body: CatalogRequest, user: str = Depends(require_auth)):
     ids = []

@@ -103,6 +103,32 @@ function nameChangeStatus(raw: unknown): string {
   return text;
 }
 
+export function SkinHead({ profile, name, className }: { profile?: AnyRecord | null; name?: string; className?: string }) {
+  const skinUrl = profile?.skin_url ? String(profile.skin_url) : "";
+  if (!skinUrl) {
+    return (
+      <img
+        src={`https://mc-heads.net/avatar/${encodeURIComponent(name || "MHF_Steve")}/128`}
+        alt={name || "Minecraft skin"}
+        className={className}
+      />
+    );
+  }
+  return (
+    <div
+      title={name || "Minecraft skin"}
+      className={className}
+      style={{
+        backgroundImage: `url("${skinUrl}")`,
+        backgroundSize: "800% 800%",
+        backgroundPosition: "-100% -100%",
+        backgroundRepeat: "no-repeat",
+        imageRendering: "pixelated",
+      }}
+    />
+  );
+}
+
 export function AccountSummaryPanel({ detail, mcProfile }: { detail: AnyRecord; mcProfile?: AnyRecord | null }) {
   const active = parseJsonList(detail.ms_subscriptions_active);
   const canceled = parseJsonList(detail.ms_subscriptions_canceled);
