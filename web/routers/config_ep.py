@@ -1,7 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from web.config import require_auth, get_config
 from web.models import ProxySettingsRequest, DomainSettingsRequest
-from securing.utils.proxy import validate_proxy_line
+from securing.utils.proxy import (
+    PROXY_TEST_URL,
+    get_proxy_health,
+    save_proxy_health,
+    test_proxies,
+    validate_proxy_line,
+)
 import json
 import re
 
@@ -44,6 +50,7 @@ def get_proxy_settings(user: str = Depends(require_auth)):
         "proxies": list(proxy.get("proxies") or []),
         "assignments": dict(proxy.get("assignments") or {}),
         "labels": dict(proxy.get("labels") or {}),
+        "health": get_proxy_health(),
     }
 
 
@@ -96,4 +103,47 @@ def save_proxy_settings(body: ProxySettingsRequest, user: str = Depends(require_
         "proxies": proxy["proxies"],
         "assignments": proxy["assignments"],
         "labels": proxy["labels"],
+    }
+
+
+@router.post("/api/settings/proxy/test")
+async def test_proxy_settings(
+    payload: dict | None = Body(default=None),
+    user: str = Depends(require_auth),
+):
+    cfg = get_config()["main"]
+    proxy = cfg.get("proxy") or {}
+    raw = payload.get("proxies") if isinstance(payload, dict) else None
+    if raw is None:
+        raw = proxy.get("proxies") or []
+    if not isinstance(raw, list):
+        raise HTTPException(400, "proxies must be a list of proxy lines")
+
+    proxies: list[str] = []
+    for item in raw:
+        line = str(item or "").strip()
+        if not line:
+            continue
+        if not validate_proxy_line(line):
+            raise HTTPException(
+                400, f"Invalid proxy line (need host:port:user:pass): {line[:60]}"
+            )
+        if line not in proxies:
+            proxies.append(line)
+
+    timeout = 12.0
+    if isinstance(payload, dict) and payload.get("timeout") is not None:
+        try:
+            timeout = max(3.0, min(30.0, float(payload["timeout"])))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "timeout must be a number of seconds")
+
+    results = await test_proxies(proxies, timeout=timeout)
+    health = save_proxy_health(results) if results else get_proxy_health()
+    ok_count = sum(1 for r in results if r.get("ok"))
+    return {
+        "ok": bool(results) and ok_count == len(results),
+        "target": PROXY_TEST_URL,
+        "tested_at": health.get("tested_at"),
+        "results": results,
     }

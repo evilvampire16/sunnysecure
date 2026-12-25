@@ -35,6 +35,20 @@ class TotpFlowRequest(BaseModel):
     enable_tfa: bool = False
     proxy: str | None = None
 
+class AccountActionRequest(BaseModel):
+    account_id: str
+    proxy: str | None = None
+
+class TfaFlowRequest(BaseModel):
+    account_id: str
+    enabled: bool
+    proxy: str | None = None
+
+class ChangePasswordFlowRequest(BaseModel):
+    account_id: str
+    new_password: str | None = None
+    proxy: str | None = None
+
 class OtpSubmitRequest(BaseModel):
     code: str
 
@@ -75,6 +89,10 @@ class EmailCreateRequest(BaseModel):
 
 class ShareLinkRequest(BaseModel):
     password: str | None = None
+
+class AccountMetaRequest(BaseModel):
+    account_label: str | None = None
+    seller_username: str | None = None
 
 class RealCommandsRequest(BaseModel):
     commands: dict[str, bool]

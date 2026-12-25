@@ -129,40 +129,24 @@ async def sync_existing_account(
 
     account_created = row.get("ms_account_created")
     try:
-        from securing.utils.ogi.get_owner_info import get_owner_info
+        from securing.utils.ogi.account_created import resolve_account_created
 
-        owner_info = (
-            await get_owner_info(session, profile_token)
-            if profile_token
-            else {}
+        created = await resolve_account_created(session, orders, tokens=tokens)
+        if created.get("value"):
+            account_created = created.get("value")
+        summary["account_created_meta"] = {
+            k: created.get(k)
+            for k in ("source", "confidence", "is_exact", "note")
+        }
+        secure_log.setdefault("summary", {}).update(
+            {
+                "account_created_source": created.get("source"),
+                "account_created_confidence": created.get("confidence"),
+                "account_created_is_exact": created.get("is_exact"),
+            }
         )
-        if not isinstance(owner_info, dict):
-            owner_info = {}
-        if not owner_info.get("firstName") and not owner_info.get("signInEmail"):
-            from securing.utils.ogi.owner_from_jwt import owner_info_from_amc_jwt
-
-            jwt_info = owner_info_from_amc_jwt(session)
-            if jwt_info:
-                owner_info = {**jwt_info, **{k: v for k, v in owner_info.items() if v}}
-        if owner_info:
-            account_created = (
-                owner_info.get("accountCreatedDate")
-                or owner_info.get("accountCreated")
-                or owner_info.get("creationDate")
-                or owner_info.get("createdDate")
-                or owner_info.get("memberSince")
-                or owner_info.get("createdDateTime")
-                or account_created
-            )
     except Exception as exc:
-        log.warning("sync_existing_account owner info failed: %s", exc)
-    if not account_created and orders:
-        try:
-            from securing.utils.ogi.get_orders import earliest_order_date
-
-            account_created = earliest_order_date(orders)
-        except Exception:
-            pass
+        log.warning("sync_existing_account account_created resolve failed: %s", exc)
     summary["account_created"] = account_created
 
     try:
@@ -231,6 +215,51 @@ async def sync_existing_account(
         log.warning("sync_existing_account cleanup soft-fail: %s", exc)
         _progress(on_progress, f"Extra cleanup failed ({exc.__class__.__name__})")
 
+    # Refresh the stored security snapshot after cleanup so cards / devices /
+    # phones reflect what remains on the account.
+    snapshot_cards = None
+    snapshot_devices = None
+    snapshot_phones = None
+    if home_token:
+        try:
+            from securing.utils.ogi.get_cards import get_cards
+
+            fresh = await get_cards(session, home_token)
+            if isinstance(fresh, dict) and isinstance(fresh.get("paymentInstruments"), list):
+                snapshot_cards = fresh.get("paymentInstruments")
+        except Exception as exc:
+            log.warning("sync_existing_account refresh cards failed: %s", exc)
+        try:
+            from securing.utils.ogi.get_devices import get_devices
+
+            fresh_devices = await get_devices(session, home_token)
+            if isinstance(fresh_devices, dict) and isinstance(fresh_devices.get("devices"), list):
+                snapshot_devices = fresh_devices.get("devices")
+        except Exception as exc:
+            log.warning("sync_existing_account refresh devices failed: %s", exc)
+        try:
+            from securing.utils.ogi.get_contacts import get_contacts
+
+            contacts = await get_contacts(session, home_token)
+            if isinstance(contacts, dict):
+                snapshot_phones = (contacts.get("msaPhones") or []) + (
+                    contacts.get("mmxPhones") or []
+                )
+        except Exception as exc:
+            log.warning("sync_existing_account refresh phones failed: %s", exc)
+
+    if snapshot_cards is not None:
+        summary["cards_remaining"] = len(snapshot_cards)
+        _progress(
+            on_progress,
+            f"Payment cards remaining: {len(snapshot_cards)}",
+        )
+    if snapshot_devices is not None:
+        summary["devices_remaining"] = len(snapshot_devices)
+        _progress(on_progress, f"Devices remaining: {len(snapshot_devices)}")
+    if snapshot_phones is not None:
+        summary["phones_remaining"] = len(snapshot_phones)
+
     try:
         from securing.utils.security.remove_proof import _extract_json_value
 
@@ -269,7 +298,13 @@ async def sync_existing_account(
 
     try:
         with DBConnection() as db:
-            db.update_account_sync(account_id, secure_log=secure_log)
+            db.update_account_sync(
+                account_id,
+                secure_log=secure_log,
+                cards=snapshot_cards,
+                devices=snapshot_devices,
+                phones=snapshot_phones,
+            )
         logging.info(
             "sync secure_log %s: %s",
             email,

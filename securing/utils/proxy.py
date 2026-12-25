@@ -19,7 +19,9 @@ import secrets
 import string
 import tempfile
 import threading
+import time
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypeVar
 from urllib.parse import quote
@@ -30,6 +32,11 @@ log = logging.getLogger(__name__)
 
 _CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "config.json"
 _ASSIGN_LOCK = threading.Lock()
+_HEALTH_LOCK = threading.Lock()
+_HEALTH_CACHE: dict | None = None
+_HEALTH_CACHE_MTIME: float | None = None
+PROXY_TEST_URL = "https://login.live.com/"
+PROXY_HEALTH_TTL = 300.0
 # niceproxy: ssid-XXXX ; vaultproxies: -s-XXXX-ttl-N (avoid matching -sst-)
 _SSID_RE = re.compile(r"(ssid-)([A-Za-z0-9]+)", re.I)
 _VAULT_S_RE = re.compile(r"(?<![A-Za-z0-9])(s-)([A-Za-z0-9]+)(?=-ttl-)", re.I)
@@ -115,6 +122,188 @@ def _load_proxy_cfg() -> dict:
     except Exception:
         log.exception("Failed to load proxy config")
         return {}
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _health_entry_fresh(
+    entry: object, *, ttl: float = PROXY_HEALTH_TTL
+) -> bool:
+    if not isinstance(entry, dict) or not entry.get("tested_at"):
+        return False
+    try:
+        ts = datetime.fromisoformat(str(entry["tested_at"]).replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - ts).total_seconds()
+    except Exception:
+        return False
+    return -60.0 <= age <= ttl
+
+
+def _load_health_cache() -> dict:
+    """Return proxy.health from config, refreshed when the file changes."""
+    global _HEALTH_CACHE, _HEALTH_CACHE_MTIME
+    try:
+        mtime = _CONFIG_PATH.stat().st_mtime
+    except Exception:
+        mtime = None
+    if (
+        _HEALTH_CACHE is None
+        or (mtime is not None and mtime != _HEALTH_CACHE_MTIME)
+    ):
+        health = _load_proxy_cfg().get("health")
+        if not isinstance(health, dict):
+            health = {"results": {}}
+        if not isinstance(health.get("results"), dict):
+            health["results"] = {}
+        _HEALTH_CACHE = health
+        _HEALTH_CACHE_MTIME = mtime
+    return _HEALTH_CACHE
+
+
+def get_proxy_health() -> dict:
+    """Copy of the persisted proxy health cache (line -> result)."""
+    with _HEALTH_LOCK:
+        return json.loads(json.dumps(_load_health_cache()))
+
+
+def proxy_health_status(line: str, *, ttl: float = PROXY_HEALTH_TTL) -> bool | None:
+    """Fresh cached health for ``line``: True ok, False failed, None unknown/stale."""
+    line = (line or "").strip()
+    if not line:
+        return None
+    with _HEALTH_LOCK:
+        entry = (_load_health_cache().get("results") or {}).get(line)
+        if entry and _health_entry_fresh(entry, ttl=ttl):
+            return bool(entry.get("ok"))
+    return None
+
+
+def _save_proxy_health_unlocked(results: list[dict]) -> dict:
+    """Persist results into config.json proxy.health (other keys untouched)."""
+    global _HEALTH_CACHE, _HEALTH_CACHE_MTIME
+    now = _utc_now_iso()
+    records: dict[str, dict] = {}
+    for item in results or []:
+        line = str(item.get("line") or "").strip()
+        if not line:
+            continue
+        record = {k: v for k, v in item.items() if k != "line"}
+        record.setdefault("tested_at", now)
+        records[line] = record
+    with _HEALTH_LOCK:
+        cache = _load_health_cache()
+        merged = dict(cache.get("results") or {})
+        merged.update(records)
+        health = {"tested_at": now, "results": merged}
+        _HEALTH_CACHE = health
+    with _ASSIGN_LOCK:
+        try:
+            root = json.loads(_CONFIG_PATH.read_text())
+        except Exception:
+            log.exception("save_proxy_health: failed reading config")
+            return health
+        proxy = root.get("proxy")
+        if not isinstance(proxy, dict):
+            proxy = {}
+            root["proxy"] = proxy
+        proxy["health"] = health
+        try:
+            _write_full_config(root)
+            with _HEALTH_LOCK:
+                _HEALTH_CACHE_MTIME = _CONFIG_PATH.stat().st_mtime
+        except Exception:
+            log.exception("save_proxy_health: failed saving health")
+    return health
+
+
+def save_proxy_health(results: list[dict]) -> dict:
+    """Merge probe/test results into config proxy.health."""
+    return _save_proxy_health_unlocked(results)
+
+
+async def probe_proxy(
+    line: str,
+    *,
+    timeout: float = 12.0,
+    cfg: dict | None = None,
+) -> dict:
+    """Test one proxy line against login.live.com; returns a health record."""
+    line = (line or "").strip()
+    started = time.monotonic()
+    result: dict = {
+        "line": line,
+        "ok": False,
+        "status": None,
+        "detail": "",
+        "latency_ms": None,
+        "tested_at": _utc_now_iso(),
+    }
+    parsed = _parse_line(line)
+    if not parsed:
+        result["detail"] = "Invalid proxy line (need host:port:user:pass)"
+        return result
+    proxy_cfg = cfg if cfg is not None else _load_proxy_cfg()
+    url = _build_proxy_url_from_line(line, proxy_cfg, quiet=True)
+    if not url:
+        result["detail"] = "Could not build proxy URL from line"
+        return result
+    host = parsed["host"]
+    try:
+        async with httpx.AsyncClient(
+            proxy=url,
+            timeout=httpx.Timeout(timeout, connect=min(timeout, 8.0)),
+            trust_env=False,
+            follow_redirects=False,
+        ) as client:
+            resp = await client.get(PROXY_TEST_URL)
+        elapsed = int((time.monotonic() - started) * 1000)
+        status = resp.status_code
+        ok = 200 <= status < 400
+        result.update(
+            ok=ok,
+            status=status,
+            latency_ms=elapsed,
+            detail=(
+                f"HTTP {status} via {host} in {elapsed}ms"
+                if ok
+                else f"HTTP {status} via {host} (unhealthy response)"
+            ),
+        )
+    except Exception as exc:
+        elapsed = int((time.monotonic() - started) * 1000)
+        result.update(
+            latency_ms=elapsed,
+            detail=f"{format_exception_reason(exc)} ({host}, {elapsed}ms)",
+        )
+    return result
+
+
+async def test_proxies(
+    lines: list[str],
+    *,
+    timeout: float = 12.0,
+    max_concurrency: int = 8,
+) -> list[dict]:
+    """Probe multiple proxy lines concurrently against login.live.com."""
+    unique: list[str] = []
+    for raw in lines or []:
+        line = str(raw or "").strip()
+        if line and line not in unique:
+            unique.append(line)
+    if not unique:
+        return []
+    proxy_cfg = _load_proxy_cfg()
+    sem = asyncio.Semaphore(max(1, max_concurrency))
+
+    async def run(line: str) -> dict:
+        async with sem:
+            return await probe_proxy(line, timeout=timeout, cfg=proxy_cfg)
+
+    return list(await asyncio.gather(*(run(line) for line in unique)))
 
 
 def _random_ssid(length: int = 8, *, mixed_case: bool = False) -> str:
@@ -308,33 +497,44 @@ def ensure_account_proxy(
         lines = _proxy_lines_from_cfg(proxy)
         if not lines:
             return None
+        healthy = [line for line in lines if proxy_health_status(line) is not False]
+        if not healthy:
+            log.warning(
+                "ensure_account_proxy: all proxies marked unhealthy; using full pool"
+            )
+            healthy = list(lines)
         existing = assignments.get(key)
-        if existing and str(existing).strip() in lines:
+        if existing and str(existing).strip() in healthy:
             return str(existing).strip()
+        if existing and str(existing).strip() in lines:
+            log.warning(
+                "ensure_account_proxy: assigned proxy unhealthy for %s — reassigning",
+                key,
+            )
 
         labels = proxy.get("labels") if isinstance(proxy.get("labels"), dict) else {}
         chosen = None
         if label:
             target = label.strip().lower()
-            for line in lines:
+            for line in healthy:
                 if str(labels.get(line) or "").strip().lower() == target:
                     chosen = line
                     break
         if chosen is None:
             local = key.split("@", 1)[0]
-            for line in lines:
+            for line in healthy:
                 lab = str(labels.get(line) or "").strip().lower()
                 if lab and (lab == key or lab == local or lab in key):
                     chosen = line
                     break
         if chosen is None:
-            usage = {line: 0 for line in lines}
+            usage = {line: 0 for line in healthy}
             for val in assignments.values():
                 v = str(val).strip()
                 if v in usage:
                     usage[v] += 1
             min_use = min(usage.values())
-            candidates = [line for line in lines if usage[line] == min_use]
+            candidates = [line for line in healthy if usage[line] == min_use]
             digest = hashlib.sha256(key.encode("utf-8")).digest()
             chosen = candidates[digest[0] % len(candidates)]
 
@@ -348,7 +548,162 @@ def ensure_account_proxy(
         return chosen
 
 
-def _build_proxy_url_from_line(line: str, cfg: dict) -> str | None:
+def _ordered_proxy_candidates(
+    proxy_cfg: dict,
+    *,
+    email: str | None = None,
+    label: str | None = None,
+    exclude: str | None = None,
+) -> list[str]:
+    """Healthy pool lines ordered by label match, then least used."""
+    lines = [
+        line
+        for line in _proxy_lines_from_cfg(proxy_cfg)
+        if line and line != exclude
+    ]
+    if not lines:
+        return []
+    labels = proxy_cfg.get("labels") if isinstance(proxy_cfg.get("labels"), dict) else {}
+    assignments = (
+        proxy_cfg.get("assignments")
+        if isinstance(proxy_cfg.get("assignments"), dict)
+        else {}
+    )
+    usage = {line: 0 for line in lines}
+    for val in assignments.values():
+        v = str(val).strip()
+        if v in usage:
+            usage[v] += 1
+    healthy = [line for line in lines if proxy_health_status(line) is not False]
+    pool = healthy or list(lines)
+    target_label = (label or "").strip().lower()
+    local = email.split("@", 1)[0] if email else ""
+
+    def label_rank(line: str) -> int:
+        lab = str(labels.get(line) or "").strip().lower()
+        if target_label and lab == target_label:
+            return 0
+        if email and lab and (lab == email or lab == local or lab in email):
+            return 1
+        return 2
+
+    def sort_key(line: str) -> tuple:
+        seed = f"{email or ''}:{line}".encode("utf-8")
+        return (label_rank(line), usage.get(line, 0), hashlib.sha256(seed).hexdigest())
+
+    return sorted(pool, key=sort_key)
+
+
+def _persist_proxy_assignment(email: str, line: str) -> bool:
+    key = email.strip().lower()
+    with _ASSIGN_LOCK:
+        try:
+            root = json.loads(_CONFIG_PATH.read_text())
+        except Exception:
+            log.exception("_persist_proxy_assignment: failed reading config")
+            return False
+        proxy = root.get("proxy")
+        if not isinstance(proxy, dict):
+            proxy = {}
+            root["proxy"] = proxy
+        assignments = proxy.get("assignments")
+        if not isinstance(assignments, dict):
+            assignments = {}
+            proxy["assignments"] = assignments
+        if assignments.get(key) == line:
+            return True
+        assignments[key] = line
+        try:
+            _write_full_config(root)
+            print(f"[~] - Assigned proxy to {key}: {line.split(':', 1)[0]}")
+            log.info("assigned proxy to %s (health failover)", key)
+        except Exception:
+            log.exception("_persist_proxy_assignment: failed saving assignment")
+            return False
+    return True
+
+
+async def _preflight_proxy_ok(
+    line: str, proxy_cfg: dict, timeout: float
+) -> bool:
+    cached = proxy_health_status(line)
+    if cached is True:
+        return True
+    if cached is False:
+        return False
+    result = await probe_proxy(line, timeout=timeout, cfg=proxy_cfg)
+    save_proxy_health([result])
+    if not result.get("ok"):
+        log.warning(
+            "preflight proxy %s failed: %s",
+            line.split(":", 1)[0],
+            result.get("detail"),
+        )
+    return bool(result.get("ok"))
+
+
+async def ensure_healthy_account_proxy(
+    email: str | None,
+    *,
+    proxy_line: str | None = None,
+    label: str | None = None,
+    timeout: float = 12.0,
+) -> str | None:
+    """Test the requested/assigned proxy and fail over to a healthy pool proxy.
+
+    Returns the resolved proxy line (and persists a new per-account assignment
+    when failover picks a different proxy). Call this before get_session() in
+    login/recovery flows when dead-proxy avoidance is desired.
+    """
+    proxy_cfg = _load_proxy_cfg()
+    explicit = (proxy_line or "").strip()
+    if explicit and not _parse_line(explicit):
+        log.warning("ensure_healthy_account_proxy: invalid explicit proxy line")
+        explicit = ""
+    if explicit:
+        if await _preflight_proxy_ok(explicit, proxy_cfg, timeout):
+            return explicit
+        log.warning(
+            "requested proxy failed health check for %s — failing over",
+            email or "?",
+        )
+
+    key = email.strip().lower() if email and "@" in email else None
+    assigned = get_assigned_proxy(email) if key else None
+    if assigned and assigned != explicit:
+        if await _preflight_proxy_ok(assigned, proxy_cfg, timeout):
+            return assigned
+        log.warning(
+            "assigned proxy unhealthy for %s — switching to healthy pool proxy",
+            key,
+        )
+
+    proxy_cfg = _load_proxy_cfg()
+    candidates = _ordered_proxy_candidates(
+        proxy_cfg, email=key, label=label, exclude=explicit or None
+    )
+    chosen: str | None = None
+    for candidate in candidates:
+        if await _preflight_proxy_ok(candidate, proxy_cfg, timeout):
+            chosen = candidate
+            break
+    if chosen is None:
+        if candidates:
+            chosen = candidates[0]
+        log.error(
+            "ensure_healthy_account_proxy: no healthy proxy found for %s",
+            key or email or "?",
+        )
+        if not chosen:
+            return None
+    if key:
+        _persist_proxy_assignment(key, chosen)
+    return chosen
+
+
+def _build_proxy_url_from_line(
+    line: str, cfg: dict, *, quiet: bool = False
+) -> str | None:
     base = _parse_line(line)
     if not base:
         return None
@@ -362,6 +717,8 @@ def _build_proxy_url_from_line(line: str, cfg: dict) -> str | None:
         scheme = "http"
     host = (cfg.get("host_override") or base["host"]).strip()
     url = f"{scheme}://{user_q}:{pass_q}@{host}:{base['port']}"
+    if quiet:
+        return url
     sid = _session_id_from_creds(user, password)
     if sid == "?":
         print(

@@ -7,6 +7,7 @@ from securing.utils.cookies.get_email_code import get_email_code
 from securing.utils.login_pwd import login_pwd
 from securing.secure import startSecuringAccount
 from securing.auth.send_auth import send_auth
+from securing.auth.get_msaauth import get_msaauth
 from securing.auth.handle_redirects import handle_redirects, get_data
 from securing.auth.polish_host import polish_host
 
@@ -334,6 +335,657 @@ def _flowtoken_from_auth(info: dict) -> tuple[str | None, str | None]:
     return proofs[0]["data"], None
 
 
+def _usable_stored_secret(row: dict) -> str | None:
+    value = str(row.get("ms_auth_secret") or "").strip()
+    if not value or value.lower() in {
+        "disabled",
+        "failed",
+        "unknown",
+        "none",
+        "false",
+        "couldn't change!",
+    }:
+        return None
+    return value
+
+
+def _usable_stored_password(row: dict) -> str | None:
+    from securing.utils.security.force_password import strip_unverified
+
+    value = strip_unverified(str(row.get("ms_password") or ""))
+    if not value or value in {"Couldn't Change!", "Unknown", "Failed"}:
+        return None
+    return value
+
+
+def _bind_otp_provider(otp_provider) -> None:
+    if otp_provider is not None:
+        from securing.utils.cookies.get_email_code import set_otp_provider
+
+        set_otp_provider(otp_provider)
+
+
+async def _login_existing_account(
+    row: dict,
+    *,
+    proxy: str | None = None,
+    otp_provider=None,
+    on_progress=None,
+):
+    """Log in to an already-secured account.
+
+    Tries stored authenticator (password + auth_secret) first, then security
+    email OTP (dashboard prompt), then password-only login. Returns
+    ``(session, method, reason)``; on success caller owns/closes the session.
+    """
+    def _progress(message: str) -> None:
+        if on_progress is not None:
+            try:
+                on_progress(message)
+            except Exception:
+                logging.exception("existing account login progress callback failed")
+
+    _bind_otp_provider(otp_provider)
+
+    email = str(row.get("ms_email") or "").strip()
+    security_email = str(row.get("ms_security_email") or "").strip()
+    password = _usable_stored_password(row)
+    secret = _usable_stored_secret(row)
+
+    if not email or "@" not in email:
+        return None, None, "Account has no stored Microsoft email."
+    if not password and not secret and (not security_email or "@" not in security_email):
+        return None, None, "Account has no usable stored password, authenticator, or security email for login."
+
+    resolved_proxy = proxy
+    try:
+        from securing.utils.proxy import ensure_healthy_account_proxy
+
+        _progress("Checking proxy health…")
+        resolved_proxy = await ensure_healthy_account_proxy(
+            email, proxy_line=proxy, label=row.get("mc_name")
+        )
+    except Exception as exc:
+        logging.warning("proxy preflight failed for %s: %s", email, exc)
+
+    def _new_session():
+        return get_session(proxy_line=resolved_proxy, email=email)
+
+    try:
+        session = _new_session()
+    except Exception as exc:
+        return None, None, f"Could not create Microsoft session: {format_exception_reason(exc)}"
+
+    errors: list[str] = []
+    _progress("Logging in to Microsoft account…")
+
+    async def _run_attempt(label: str, login_fn):
+        nonlocal session
+        if session is None:
+            try:
+                session = _new_session()
+            except Exception as exc:
+                return None, f"Could not create Microsoft session: {format_exception_reason(exc)}"
+        try:
+            result, session = await run_with_proxy_retry(
+                session,
+                login_fn,
+                new_session=_new_session,
+                attempts=4,
+                rotate_ssid_after=2,
+                label=label,
+                email=email,
+            )
+        except Exception as exc:
+            reason = format_exception_reason(exc)
+            try:
+                await close_session(session)
+            except Exception:
+                pass
+            session = None
+            return None, reason
+        if isinstance(result, dict) and result.get("ok"):
+            return session, None
+        reason = result.get("reason") if isinstance(result, dict) else None
+        try:
+            await close_session(session)
+        except Exception:
+            pass
+        session = None
+        return None, reason or f"{label} failed."
+
+    if secret and password:
+        _progress("Logging in with authenticator…")
+
+        async def _totp_login(s):
+            result = await login_authenticator(
+                session=s,
+                email=email,
+                data={"password": password, "auth_secret": secret},
+            )
+            if result is True:
+                return {"ok": True}
+            return {
+                "ok": False,
+                "reason": str(result or "Authenticator login failed."),
+            }
+
+        got, reason = await _run_attempt("lifecycle-totp-login", _totp_login)
+        if got is not None:
+            return got, "totp", None
+        errors.append(f"authenticator: {reason}")
+
+    if security_email and "@" in security_email:
+        async def _otp_login(s):
+            _progress("Requesting Microsoft login code…")
+            info = await send_auth(s, email, security_email)
+            flowtoken, auth_error = _flowtoken_from_auth(info)
+            if auth_error:
+                return {"ok": False, "reason": auth_error}
+            _progress(
+                "Waiting for OTP code (90s) — enter the code in the dashboard when it arrives"
+            )
+            since = time()
+            code = await get_email_code(security_email, timeout=90, since=since)
+            if not code:
+                return {
+                    "ok": False,
+                    "reason": (
+                        "Timed out waiting for email OTP (90s). "
+                        "Start the action again to request a new code."
+                    ),
+                }
+            _progress("Logging in with email OTP…")
+            live = await livedata(s)
+            msaauth = await get_msaauth(
+                s, email, flowtoken, live, code, live.get("ppft")
+            )
+            if msaauth == "Family":
+                return {"ok": False, "reason": "Account is Family Locked."}
+            if msaauth == "Recovery":
+                return {
+                    "ok": False,
+                    "reason": "Account requires Microsoft account recovery.",
+                }
+            if isinstance(msaauth, dict) and msaauth.get("_error"):
+                return {"ok": False, "reason": str(msaauth["_error"])}
+            if not msaauth:
+                return {
+                    "ok": False,
+                    "reason": (
+                        "Login failed — no MSAAUTH session "
+                        "(OTP may be wrong or expired)."
+                    ),
+                }
+            try:
+                await polish_host(s, msaauth)
+            except Exception:
+                logging.exception("polish_host failed in lifecycle OTP login")
+            return {"ok": True}
+
+        got, reason = await _run_attempt("lifecycle-otp-login", _otp_login)
+        if got is not None:
+            return got, "otp", None
+        errors.append(f"email otp: {reason}")
+
+    if password:
+        _progress("Trying password login (no OTP)…")
+
+        async def _password_login(s):
+            live = await livedata(s)
+            page = await login_pwd(
+                s, email, live["urlPost"], password, live["ppft"]
+            )
+            lower = (page or "").lower()
+            if "help us protect your account" in lower or "i5600" in lower:
+                return {
+                    "ok": False,
+                    "reason": (
+                        "Password login requires Microsoft email verification "
+                        "(i5600) — still needs the email OTP."
+                    ),
+                }
+            msaauth = get_data(page)
+            if not msaauth:
+                handled = await handle_redirects(s, page)
+                if handled == "Family":
+                    return {"ok": False, "reason": "Account is Family Locked."}
+                if isinstance(handled, dict) and handled.get("urlPost"):
+                    msaauth = handled
+                elif isinstance(handled, str):
+                    msaauth = get_data(handled)
+            if not msaauth or not msaauth.get("urlPost"):
+                if (
+                    has_cookie(s, "__Host-MSAAUTH")
+                    or has_cookie(s, "__Host-MSAAUTHP")
+                    or has_cookie(s, "MSPAuth")
+                ):
+                    msaauth = {"_cookies_only": True}
+                else:
+                    return {
+                        "ok": False,
+                        "reason": "Password login did not establish a session.",
+                    }
+            try:
+                await polish_host(s, msaauth)
+            except Exception:
+                logging.exception("polish_host failed in lifecycle password login")
+            return {"ok": True}
+
+        got, reason = await _run_attempt("lifecycle-password-login", _password_login)
+        if got is not None:
+            return got, "password", None
+        errors.append(f"password: {reason}")
+
+    if session is not None:
+        try:
+            await close_session(session)
+        except Exception:
+            pass
+    detail = "; ".join(str(e) for e in errors if e) or "Login failed."
+    return None, None, detail
+
+
+def _action_failure(row: dict, reason: str, action: str | None = None) -> dict:
+    result = {
+        "failed": True,
+        "reason": reason,
+        "error": reason,
+        "account_id": row.get("account_id"),
+    }
+    if action:
+        result["action"] = action
+    return result
+
+
+async def remove_totp_secure(
+    account_id: str,
+    *,
+    proxy: str | None = None,
+    otp_provider=None,
+    on_progress=None,
+) -> dict:
+    """Log in to an existing secured account and remove its TOTP authenticator."""
+    def _progress(message: str) -> None:
+        if on_progress is None:
+            return
+        try:
+            on_progress(message)
+        except Exception:
+            logging.exception("remove_totp progress callback failed")
+
+    with DBConnection() as db:
+        row = db.get_secured_account(account_id)
+    if not row:
+        return {
+            "failed": True,
+            "reason": "Account not found.",
+            "error": "Account not found.",
+            "account_id": account_id,
+        }
+
+    session, method, reason = await _login_existing_account(
+        row,
+        proxy=proxy,
+        otp_provider=otp_provider,
+        on_progress=on_progress,
+    )
+    if session is None:
+        return _action_failure(row, reason or "Login failed.", "remove_totp")
+
+    try:
+        from securing.utils.security.sync_account import bootstrap_proofs_session
+        from securing.utils.security.account_actions import (
+            disable_tfa_requirement,
+            remove_totp_proofs,
+        )
+
+        _progress(f"Logged in ({method}) — preparing Microsoft security session…")
+        tokens, apicanary = await bootstrap_proofs_session(session, on_progress)
+        if not apicanary:
+            return _action_failure(
+                row,
+                "Could not establish account.live.com proof session (apiCanary missing).",
+                "remove_totp",
+            )
+
+        _progress("Disabling the 2FA requirement…")
+        tfa_disabled, tfa_error = await disable_tfa_requirement(session, apicanary)
+        if tfa_disabled:
+            _progress("2FA requirement disabled")
+        else:
+            _progress(
+                "2FA requirement disable reported: "
+                f"{tfa_error or 'no change (it may already be off)'}"
+            )
+
+        _progress("Removing authenticator proof(s)…")
+        res = await remove_totp_proofs(session, apicanary)
+        removed = list(res.get("removed") or [])
+        failed = list(res.get("failed") or [])
+        if not removed and not failed:
+            return _action_failure(
+                row,
+                str(res.get("error") or "No authenticator/TOTP proof found on account."),
+                "remove_totp",
+            )
+        if failed:
+            return _action_failure(
+                row,
+                f"Removed {len(removed)} authenticator(s), but {len(failed)} failed: "
+                + ", ".join(failed[:3]),
+                "remove_totp",
+            )
+
+        with DBConnection() as db:
+            db.set_account_auth_secret(account_id, "Disabled")
+        secure_log = row.get("ms_secure_log")
+        secure_log = dict(secure_log) if isinstance(secure_log, dict) else {}
+        secure_log.setdefault("removed", {})["totp_proofs"] = removed
+        with DBConnection() as db:
+            db.update_account_sync(account_id, secure_log=secure_log)
+
+        _progress(f"Removed {len(removed)} authenticator proof(s)")
+        return {
+            "account_id": account_id,
+            "minecraft": {"name": row.get("mc_name") or "No Minecraft"},
+            "action": "remove_totp",
+            "auth_secret": "Disabled",
+            "removed": removed,
+            "tfa_disabled": bool(tfa_disabled),
+            "tfa_error": tfa_error,
+        }
+    except Exception as exc:
+        logging.exception("remove_totp_secure failed for %s", row.get("ms_email"))
+        reason = format_exception_reason(exc)
+        if is_proxy_transport_error(exc):
+            reason = f"Network/proxy error ({reason}). Retry the action."
+        return _action_failure(row, reason, "remove_totp")
+    finally:
+        try:
+            await close_session(session)
+        except Exception:
+            pass
+
+
+async def set_tfa_secure(
+    account_id: str,
+    *,
+    enabled: bool,
+    proxy: str | None = None,
+    otp_provider=None,
+    on_progress=None,
+) -> dict:
+    """Toggle the 2FA requirement on/off without adding/removing a TOTP proof."""
+    def _progress(message: str) -> None:
+        if on_progress is None:
+            return
+        try:
+            on_progress(message)
+        except Exception:
+            logging.exception("set_tfa progress callback failed")
+
+    with DBConnection() as db:
+        row = db.get_secured_account(account_id)
+    if not row:
+        return {
+            "failed": True,
+            "reason": "Account not found.",
+            "error": "Account not found.",
+            "account_id": account_id,
+        }
+
+    session, method, reason = await _login_existing_account(
+        row,
+        proxy=proxy,
+        otp_provider=otp_provider,
+        on_progress=on_progress,
+    )
+    if session is None:
+        return _action_failure(row, reason or "Login failed.", "set_tfa")
+
+    try:
+        from securing.utils.security.account_actions import (
+            disable_tfa_requirement,
+            enable_tfa_requirement,
+        )
+
+        from securing.utils.security.sync_account import bootstrap_proofs_session
+
+        _progress(f"Logged in ({method}) — preparing Microsoft security session…")
+        tokens, apicanary = await bootstrap_proofs_session(session, on_progress)
+
+        if enabled:
+            _progress("Enabling the 2FA requirement using the existing authenticator…")
+            ok, error = await enable_tfa_requirement(session)
+        else:
+            _progress("Disabling the 2FA requirement…")
+            ok, error = await disable_tfa_requirement(session, apicanary)
+
+        if not ok:
+            return _action_failure(
+                row,
+                error or "Microsoft rejected the 2FA requirement change.",
+                "set_tfa",
+            )
+
+        _progress(
+            "2FA requirement enabled" if enabled else "2FA requirement disabled"
+        )
+        return {
+            "account_id": account_id,
+            "minecraft": {"name": row.get("mc_name") or "No Minecraft"},
+            "action": "set_tfa",
+            "tfa_enabled": bool(enabled),
+        }
+    except Exception as exc:
+        logging.exception("set_tfa_secure failed for %s", row.get("ms_email"))
+        reason = format_exception_reason(exc)
+        if is_proxy_transport_error(exc):
+            reason = f"Network/proxy error ({reason}). Retry the action."
+        return _action_failure(row, reason, "set_tfa")
+    finally:
+        try:
+            await close_session(session)
+        except Exception:
+            pass
+
+
+async def change_password_secure(
+    account_id: str,
+    *,
+    new_password: str | None = None,
+    proxy: str | None = None,
+    otp_provider=None,
+    on_progress=None,
+) -> dict:
+    """Change the Microsoft password for an existing secured account."""
+    def _progress(message: str) -> None:
+        if on_progress is None:
+            return
+        try:
+            on_progress(message)
+        except Exception:
+            logging.exception("change_password progress callback failed")
+
+    with DBConnection() as db:
+        row = db.get_secured_account(account_id)
+    if not row:
+        return {
+            "failed": True,
+            "reason": "Account not found.",
+            "error": "Account not found.",
+            "account_id": account_id,
+        }
+
+    target_password = (new_password or "").strip() or generate_ms_password(16)
+    if len(target_password) < 8:
+        return _action_failure(
+            row, "Password must be at least 8 characters.", "change_password"
+        )
+    if len(target_password) > 128:
+        return _action_failure(
+            row, "Password must be 128 characters or fewer.", "change_password"
+        )
+
+    old_password = _usable_stored_password(row)
+    session, method, reason = await _login_existing_account(
+        row,
+        proxy=proxy,
+        otp_provider=otp_provider,
+        on_progress=on_progress,
+    )
+    if session is None:
+        return _action_failure(row, reason or "Login failed.", "change_password")
+
+    try:
+        from securing.utils.security.change_password import (
+            change_password_authenticated,
+        )
+        from securing.utils.security.recovery import verify_password_works
+        from securing.utils.security.sync_account import bootstrap_proofs_session
+
+        _progress(f"Logged in ({method}) — changing Microsoft password…")
+        await bootstrap_proofs_session(session, on_progress)
+        changed = await change_password_authenticated(
+            session,
+            target_password,
+            current_password=old_password,
+        )
+        if not changed:
+            changed = await change_password_authenticated(session, target_password)
+        if not changed:
+            return _action_failure(
+                row,
+                "Microsoft rejected the password change request.",
+                "change_password",
+            )
+
+        _progress("Verifying the new password…")
+        email = str(row.get("ms_email") or "").strip()
+        verified = False
+        try:
+            probe = get_session(proxy_line=proxy, email=email)
+            try:
+                status = await verify_password_works(probe, email, target_password)
+                if status != "ok":
+                    status = await verify_password_works(
+                        probe, email, target_password, settle_delay=8.0
+                    )
+            finally:
+                try:
+                    await close_session(probe)
+                except Exception:
+                    pass
+            if status == "bad":
+                return _action_failure(
+                    row,
+                    "Microsoft accepted the request but the new password did not verify. "
+                    "Stored password was left unchanged.",
+                    "change_password",
+                )
+            verified = status == "ok"
+        except Exception:
+            logging.exception("change_password verification failed for %s", email)
+            verified = False
+
+        with DBConnection() as db:
+            db.set_account_password(account_id, target_password)
+        _progress(
+            "Password changed and verified"
+            if verified
+            else "Password changed (verification inconclusive)"
+        )
+        return {
+            "account_id": account_id,
+            "minecraft": {"name": row.get("mc_name") or "No Minecraft"},
+            "action": "change_password",
+            "password": target_password,
+            "verified": verified,
+        }
+    except Exception as exc:
+        logging.exception("change_password_secure failed for %s", row.get("ms_email"))
+        reason = format_exception_reason(exc)
+        if is_proxy_transport_error(exc):
+            reason = f"Network/proxy error ({reason}). Retry the action."
+        return _action_failure(row, reason, "change_password")
+    finally:
+        try:
+            await close_session(session)
+        except Exception:
+            pass
+
+
+async def sync_account_secure(
+    account_id: str,
+    *,
+    proxy: str | None = None,
+    otp_provider=None,
+    on_progress=None,
+) -> dict:
+    """Log in and run sync_existing_account without adding a new TOTP."""
+    def _progress(message: str) -> None:
+        if on_progress is None:
+            return
+        try:
+            on_progress(message)
+        except Exception:
+            logging.exception("sync_account progress callback failed")
+
+    with DBConnection() as db:
+        row = db.get_secured_account(account_id)
+    if not row:
+        return {
+            "failed": True,
+            "reason": "Account not found.",
+            "error": "Account not found.",
+            "account_id": account_id,
+        }
+
+    session, method, reason = await _login_existing_account(
+        row,
+        proxy=proxy,
+        otp_provider=otp_provider,
+        on_progress=on_progress,
+    )
+    if session is None:
+        return _action_failure(row, reason or "Login failed.", "sync")
+
+    try:
+        from securing.utils.security.sync_account import (
+            bootstrap_proofs_session,
+            sync_existing_account,
+        )
+
+        _progress(f"Logged in ({method}) — syncing account data and cleanup…")
+        tokens, apicanary = await bootstrap_proofs_session(session, on_progress)
+        summary = await sync_existing_account(
+            session,
+            account_id,
+            row,
+            tokens=tokens,
+            apicanary=apicanary,
+            on_progress=on_progress,
+        )
+        return {
+            "account_id": account_id,
+            "minecraft": {"name": row.get("mc_name") or "No Minecraft"},
+            "action": "sync",
+            "sync": summary,
+        }
+    except Exception as exc:
+        logging.exception("sync_account_secure failed for %s", row.get("ms_email"))
+        reason = format_exception_reason(exc)
+        if is_proxy_transport_error(exc):
+            reason = f"Network/proxy error ({reason}). Retry the action."
+        return _action_failure(row, reason, "sync")
+    finally:
+        try:
+            await close_session(session)
+        except Exception:
+            pass
+
+
 async def add_totp_secure(
     account_id: str,
     *,
@@ -394,15 +1046,19 @@ async def add_totp_secure(
 
         set_otp_provider(otp_provider)
 
-    def _new_session():
-        if not proxy:
-            try:
-                from securing.utils.proxy import ensure_account_proxy
+    resolved_proxy = proxy
+    try:
+        from securing.utils.proxy import ensure_healthy_account_proxy
 
-                ensure_account_proxy(email, label=row.get("mc_name"))
-            except Exception:
-                logging.exception("ensure_account_proxy failed for %s", email)
-        return get_session(proxy_line=proxy, email=email)
+        _progress("Checking proxy health…")
+        resolved_proxy = await ensure_healthy_account_proxy(
+            email, proxy_line=proxy, label=row.get("mc_name")
+        )
+    except Exception as exc:
+        logging.warning("TOTP proxy preflight failed for %s: %s", email, exc)
+
+    def _new_session():
+        return get_session(proxy_line=resolved_proxy, email=email)
 
     session = _new_session()
     _progress("Logging in to Microsoft account…")
@@ -673,8 +1329,18 @@ async def recovery_secure(
 
         set_otp_provider(otp_provider)
 
+    resolved_proxy = proxy
+    try:
+        from securing.utils.proxy import ensure_healthy_account_proxy
+
+        resolved_proxy = await ensure_healthy_account_proxy(
+            email, proxy_line=proxy
+        )
+    except Exception as exc:
+        logging.warning("secure proxy preflight failed for %s: %s", email, exc)
+
     def _new_session():
-        return get_session(proxy_line=proxy, email=email)
+        return get_session(proxy_line=resolved_proxy, email=email)
 
     session = _new_session()
 

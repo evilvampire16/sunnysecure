@@ -40,6 +40,7 @@ class DBConnection:
                 ms_family TEXT,
                 ms_devices TEXT,
                 ms_cards TEXT,
+                ms_phones TEXT,
                 ms_subscriptions_active TEXT,
                 ms_subscriptions_canceled TEXT,
                 ms_subscriptions_commercial TEXT,
@@ -162,6 +163,7 @@ class DBConnection:
             "ALTER TABLE secured_accounts ADD COLUMN ms_proxy_used TEXT",
             "ALTER TABLE secured_accounts ADD COLUMN account_label TEXT",
             "ALTER TABLE secured_accounts ADD COLUMN seller_username TEXT",
+            "ALTER TABLE secured_accounts ADD COLUMN ms_phones TEXT",
         ):
             try:
                 self.cursor.execute(stmt)
@@ -460,7 +462,7 @@ class DBConnection:
         row = self.cursor.execute("""
             SELECT account_id, ms_email, ms_security_email, ms_password, ms_recovery_code, ms_auth_secret,
                    ms_first_name, ms_last_name, ms_full_name, ms_region, ms_birthday, ms_language,
-                   ms_family, ms_devices, ms_cards,
+                   ms_family, ms_devices, ms_cards, ms_phones,
                    ms_subscriptions_active, ms_subscriptions_canceled, ms_subscriptions_commercial,
                    mc_name, mc_method, mc_gamertag, mc_uchange, mc_capes, mc_ssid, secured_at,
                    validation_status, validation_detail, validated_at,
@@ -475,7 +477,7 @@ class DBConnection:
         keys = [
             "account_id", "ms_email", "ms_security_email", "ms_password", "ms_recovery_code", "ms_auth_secret",
             "ms_first_name", "ms_last_name", "ms_full_name", "ms_region", "ms_birthday", "ms_language",
-            "ms_family", "ms_devices", "ms_cards",
+            "ms_family", "ms_devices", "ms_cards", "ms_phones",
             "ms_subscriptions_active", "ms_subscriptions_canceled", "ms_subscriptions_commercial",
             "mc_name", "mc_method", "mc_gamertag", "mc_uchange", "mc_capes", "mc_ssid", "secured_at",
             "validation_status", "validation_detail", "validated_at",
@@ -484,7 +486,7 @@ class DBConnection:
         ]
         data = dict(zip(keys, row))
         json_fields = [
-            "ms_family", "ms_devices", "ms_cards",
+            "ms_family", "ms_devices", "ms_cards", "ms_phones",
             "ms_subscriptions_active", "ms_subscriptions_canceled",
             "ms_subscriptions_commercial", "ms_orders", "ms_secure_log",
         ]
@@ -515,6 +517,20 @@ class DBConnection:
         self.conn.commit()
         return True
 
+    def set_account_password(self, account_id: str, password: str) -> bool:
+        if not self.is_valid_account_id(account_id):
+            return False
+        self.cursor.execute(
+            """
+            UPDATE secured_accounts
+            SET ms_password = ?
+            WHERE account_id = ?
+            """,
+            (password, account_id),
+        )
+        self.conn.commit()
+        return True
+
     def update_account_sync(
         self,
         account_id: str,
@@ -523,6 +539,9 @@ class DBConnection:
         mc_uuid: str | None = None,
         account_created: str | None = None,
         secure_log: dict | None = None,
+        cards: list | None = None,
+        devices: list | None = None,
+        phones: list | None = None,
     ) -> bool:
         if not self.is_valid_account_id(account_id):
             return False
@@ -540,6 +559,15 @@ class DBConnection:
         if secure_log is not None:
             fields.append("ms_secure_log = ?")
             params.append(json.dumps(secure_log))
+        if cards is not None:
+            fields.append("ms_cards = ?")
+            params.append(json.dumps(cards))
+        if devices is not None:
+            fields.append("ms_devices = ?")
+            params.append(json.dumps(devices))
+        if phones is not None:
+            fields.append("ms_phones = ?")
+            params.append(json.dumps(phones))
         if not fields:
             return False
         params.append(account_id)

@@ -5,12 +5,22 @@ from web.models import (
     RecoveryFlowRequest,
     FinishFlowRequest,
     TotpFlowRequest,
+    AccountActionRequest,
+    TfaFlowRequest,
+    ChangePasswordFlowRequest,
     OtpSubmitRequest,
     AccountCheckRequest,
     PasswordRequest,
     BulkRequest,
 )
-from securing.recovery_secure import recovery_secure, add_totp_secure
+from securing.recovery_secure import (
+    recovery_secure,
+    add_totp_secure,
+    remove_totp_secure,
+    set_tfa_secure,
+    change_password_secure,
+    sync_account_secure,
+)
 from securing.auth.check_locked import check_locked
 from securing.auth.account_status import lock_reason_from_check_api
 from securing.utils.security.recovery import check_recovery_code_valid
@@ -87,6 +97,8 @@ def _flow_response(current_flow_id: str, state: dict) -> dict:
     steps = list(state.get("steps") or [])
     step = state.get("step") or ""
     credentials = state.get("credentials")
+    action = state.get("action")
+    action_fields = {"action": action} if action else {}
     fut = state.get("otp_future")
     if fut is not None and not fut.done():
         return {
@@ -96,6 +108,7 @@ def _flow_response(current_flow_id: str, state: dict) -> dict:
             "step": step,
             "steps": steps,
             "credentials": credentials,
+            **action_fields,
         }
 
     task = state.get("task")
@@ -106,22 +119,23 @@ def _flow_response(current_flow_id: str, state: dict) -> dict:
             "step": step,
             "steps": steps,
             "credentials": credentials,
+            **action_fields,
         }
 
     err = state.get("error")
     result = state.get("result")
     if err:
-        return {"status": "done", "ok": False, "detail": err, "step": step, "steps": steps, "credentials": credentials}
+        return {"status": "done", "ok": False, "detail": err, "step": step, "steps": steps, "credentials": credentials, **action_fields}
 
     if result == "invalid":
-        return {"status": "done", "ok": False, "detail": "Invalid Recovery Code", "step": step, "steps": steps, "credentials": credentials}
+        return {"status": "done", "ok": False, "detail": "Invalid Recovery Code", "step": step, "steps": steps, "credentials": credentials, **action_fields}
 
     if isinstance(result, dict) and result.get("failed"):
         detail = result.get("reason") or result.get("error") or "Failed to secure account."
-        return {"status": "done", "ok": False, "detail": detail, "step": step, "steps": steps, "credentials": credentials}
+        return {"status": "done", "ok": False, "detail": detail, "step": step, "steps": steps, "credentials": credentials, **action_fields}
 
     if not result:
-        return {"status": "done", "ok": False, "detail": "Failed to secure account.", "step": step, "steps": steps, "credentials": credentials}
+        return {"status": "done", "ok": False, "detail": "Failed to secure account.", "step": step, "steps": steps, "credentials": credentials, **action_fields}
 
     mc = result.get("minecraft") if isinstance(result, dict) else None
     mc_name = mc.get("name") if isinstance(mc, dict) else None
@@ -157,7 +171,7 @@ def _flow_response(current_flow_id: str, state: dict) -> dict:
             "mc_method": None,
             "mc_gamertag": None,
         }
-    return {
+    response = {
         "status": "done",
         "ok": True,
         "mc_name": mc_name,
@@ -165,7 +179,11 @@ def _flow_response(current_flow_id: str, state: dict) -> dict:
         "steps": steps,
         "credentials": credentials,
         "summary": summary,
+        **action_fields,
     }
+    if action and isinstance(result, dict):
+        response["action_result"] = result
+    return response
 
 
 def _persist_flow(flow_id: str, state: dict) -> None:
@@ -367,6 +385,150 @@ async def add_totp_flow(body: TotpFlowRequest, user: str = Depends(require_auth)
     _FLOWS[flow_id] = state
     _persist_flow(flow_id, state)
     return {"status": "pending", "flow_id": flow_id}
+
+
+def _load_action_account(account_id: str, proxy_raw: str | None) -> tuple[dict, str | None]:
+    account_id = (account_id or "").strip()
+    if not account_id:
+        raise HTTPException(400, "Account id is required.")
+    with DBConnection() as db:
+        row = db.get_secured_account(account_id)
+    if not row:
+        raise HTTPException(404, "Account not found.")
+    proxy = (proxy_raw or "").strip() or None
+    if proxy and not validate_proxy_line(proxy):
+        raise HTTPException(400, "Invalid proxy format (need host:port:user:pass).")
+    return row, proxy
+
+
+def _action_final_label(action: str, state: dict) -> str:
+    if action == "remove_totp":
+        return "Authenticator removed"
+    if action == "set_tfa":
+        return "2FA requirement enabled" if state.get("tfa_enabled") else "2FA requirement disabled"
+    if action == "change_password":
+        return "Password changed"
+    if action == "sync":
+        return "Sync & cleanup finished"
+    return "Finished"
+
+
+def _start_account_action_flow(
+    *,
+    action: str,
+    security_email: str | None,
+    run,
+    extra_state: dict | None = None,
+) -> dict:
+    _prune_flows()
+    flow_id = uuid.uuid4().hex
+    state = _new_flow_state()
+    state["action"] = action
+    state["step"] = "Starting account action…"
+    state["steps"] = ["Starting account action…"]
+    if extra_state:
+        state.update(extra_state)
+    provider = (
+        _OtpPrompt(state, security_email)
+        if security_email and "@" in security_email
+        else None
+    )
+    progress = _make_progress(state, flow_id)
+
+    async def _runner() -> None:
+        try:
+            state["result"] = await run(provider, progress)
+        except Exception as exc:
+            state["error"] = f"{exc.__class__.__name__}: {exc}"
+        finally:
+            steps = state.setdefault("steps", [])
+            res = state.get("result")
+            if state.get("error"):
+                final = "Failed"
+            elif isinstance(res, dict) and res.get("failed"):
+                final = "Failed"
+            else:
+                final = _action_final_label(action, state)
+            if not steps or steps[-1] != final:
+                steps.append(final)
+            state["task"] = None
+            _persist_flow(flow_id, state)
+
+    state["task"] = asyncio.create_task(_runner())
+    _FLOWS[flow_id] = state
+    _persist_flow(flow_id, state)
+    return {"status": "pending", "flow_id": flow_id}
+
+
+@router.post("/api/secure/remove-totp-flow")
+async def remove_totp_flow(body: AccountActionRequest, user: str = Depends(require_auth)):
+    row, proxy = _load_action_account(body.account_id, body.proxy)
+    return _start_account_action_flow(
+        action="remove_totp",
+        security_email=str(row.get("ms_security_email") or ""),
+        run=lambda provider, progress: remove_totp_secure(
+            row["account_id"],
+            proxy=proxy,
+            otp_provider=provider,
+            on_progress=progress,
+        ),
+    )
+
+
+@router.post("/api/secure/tfa-flow")
+async def set_tfa_flow(body: TfaFlowRequest, user: str = Depends(require_auth)):
+    row, proxy = _load_action_account(body.account_id, body.proxy)
+    enabled = bool(body.enabled)
+    return _start_account_action_flow(
+        action="set_tfa",
+        security_email=str(row.get("ms_security_email") or ""),
+        extra_state={"tfa_enabled": enabled},
+        run=lambda provider, progress: set_tfa_secure(
+            row["account_id"],
+            enabled=enabled,
+            proxy=proxy,
+            otp_provider=provider,
+            on_progress=progress,
+        ),
+    )
+
+
+@router.post("/api/secure/change-password-flow")
+async def change_password_flow(
+    body: ChangePasswordFlowRequest, user: str = Depends(require_auth)
+):
+    row, proxy = _load_action_account(body.account_id, body.proxy)
+    new_password = (body.new_password or "").strip() or None
+    if new_password and len(new_password) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters.")
+    if new_password and len(new_password) > 128:
+        raise HTTPException(400, "Password must be 128 characters or fewer.")
+    return _start_account_action_flow(
+        action="change_password",
+        security_email=str(row.get("ms_security_email") or ""),
+        run=lambda provider, progress: change_password_secure(
+            row["account_id"],
+            new_password=new_password,
+            proxy=proxy,
+            otp_provider=provider,
+            on_progress=progress,
+        ),
+    )
+
+
+@router.post("/api/secure/sync-flow")
+async def sync_account_flow(body: AccountActionRequest, user: str = Depends(require_auth)):
+    row, proxy = _load_action_account(body.account_id, body.proxy)
+    return _start_account_action_flow(
+        action="sync",
+        security_email=str(row.get("ms_security_email") or ""),
+        run=lambda provider, progress: sync_account_secure(
+            row["account_id"],
+            proxy=proxy,
+            otp_provider=provider,
+            on_progress=progress,
+        ),
+    )
 
 
 @router.post("/api/secure/recovery-flow")

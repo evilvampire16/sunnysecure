@@ -50,6 +50,7 @@ async def _via_msadelegate(session: httpx.AsyncClient) -> dict | None:
             if not card.get("creationDateTime"):
                 continue
             display = (card.get("paymentMethod") or {}).get("display") or {}
+            details = card.get("details") if isinstance(card.get("details"), dict) else {}
             name = display.get("name") or card.get("paymentMethodType")
             if not name:
                 continue
@@ -63,11 +64,16 @@ async def _via_msadelegate(session: httpx.AsyncClient) -> dict | None:
                     ),
                     "paymentMethodType": name,
                     "lastFourDigits": (
-                        display.get("lastFourDigits")
+                        details.get("lastFourDigits")
+                        or display.get("lastFourDigits")
                         or card.get("lastFourDigits")
                         or "????"
                     ),
-                    "expirationDate": card.get("expirationDate") or display.get("expiry"),
+                    "expirationDate": (
+                        card.get("expirationDate")
+                        or details.get("expiryDate")
+                        or display.get("expiry")
+                    ),
                     "creationDateTime": card.get("creationDateTime"),
                     "status": card.get("status") or "",
                 }

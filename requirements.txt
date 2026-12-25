@@ -1,5 +1,6 @@
 py-cord
 httpx
+curl_cffi>=0.17.1
 millify
 python-dateutil
 audioop-lts

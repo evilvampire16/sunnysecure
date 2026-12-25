@@ -504,25 +504,28 @@ async def secure(
     account_info["microsoft"]["region"] = owner_info.get("region") or "Failed to Get"
     account_info["microsoft"]["birthday"] = owner_info.get("birthday") or "Failed to Get"
     account_info["microsoft"]["language"] = owner_info.get("msaDisplayLanguage") or "Failed to Get"
-    account_info["microsoft"]["account_created"] = (
-        owner_info.get("accountCreatedDate")
-        or owner_info.get("accountCreated")
-        or owner_info.get("creationDate")
-        or owner_info.get("createdDate")
-        or owner_info.get("memberSince")
-        or owner_info.get("signupDate")
-        or owner_info.get("createdDateTime")
-    )
-    if not account_info["microsoft"]["account_created"] and orders:
-        try:
-            from securing.utils.ogi.get_orders import earliest_order_date
+    created_info = {}
+    try:
+        from securing.utils.ogi.account_created import resolve_account_created
 
-            account_info["microsoft"]["account_created"] = earliest_order_date(orders)
-        except Exception:
-            pass
-    account_info["microsoft"]["account_created"] = (
-        account_info["microsoft"]["account_created"] or ""
-    )
+        created_info = await resolve_account_created(
+            session, orders, tokens=verification_tokens
+        )
+    except Exception as exc:
+        log.warning("account_created resolve failed: %s", exc)
+        created_info = {}
+    account_info["microsoft"]["account_created"] = created_info.get("value") or ""
+    account_info["microsoft"]["account_created_source"] = created_info.get("source")
+    account_info["microsoft"]["account_created_confidence"] = created_info.get("confidence")
+    account_info["microsoft"]["account_created_is_exact"] = created_info.get("is_exact")
+    if created_info:
+        secure_log.setdefault("summary", {}).update(
+            {
+                "account_created_source": created_info.get("source"),
+                "account_created_confidence": created_info.get("confidence"),
+                "account_created_is_exact": created_info.get("is_exact"),
+            }
+        )
     account_info["microsoft"]["phones"] = (
         (contacts.get("msaPhones") or []) + (contacts.get("mmxPhones") or [])
     )
