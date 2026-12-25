@@ -1,4 +1,4 @@
-import { useState, useContext, useEffect } from "react";
+import { useState, useContext, useEffect, useRef } from "react";
 import { KeyRound, Fingerprint, Layers, FileKey, ShieldCheck, ArrowLeft, Loader2, ChevronRight, Eye, EyeOff, Check } from "lucide-react";
 import { toast } from "sonner";
 import { NotificationContext, authHeaders } from "./context";
@@ -80,6 +80,12 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
     mc_method?: string | null;
     mc_gamertag?: string | null;
   } | null>(null);
+  const progressListRef = useRef<HTMLOListElement | null>(null);
+
+  useEffect(() => {
+    const el = progressListRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [steps.length, currentStep, loading, otpRequired]);
   useEffect(() => {
     if (method.id !== "recovery" && method.id !== "finish" && method.id !== "totp") return;
     fetch("/api/settings/proxy", { headers: authHeaders() })
@@ -297,6 +303,50 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
       }
     }
   }
+
+  const runState: "idle" | "running" | "otp" | "success" | "error" = otpRequired
+    ? "otp"
+    : loading
+      ? "running"
+      : result
+        ? result.ok
+          ? "success"
+          : "error"
+        : steps.length
+          ? "success"
+          : "idle";
+  const runStatusMeta = {
+    idle: {
+      label: "Idle",
+      badge: "border-border bg-background text-muted-foreground",
+      dot: "bg-muted-foreground/50",
+    },
+    running: {
+      label: "Running",
+      badge: "border-[--primary]/40 bg-[--primary]/10 text-[--primary]",
+      dot: "bg-[--primary]",
+    },
+    otp: {
+      label: "Action needed",
+      badge: "border-[--primary]/50 bg-[--primary]/15 text-[--primary]",
+      dot: "bg-[--primary]",
+    },
+    success: {
+      label: "Complete",
+      badge: "border-[--accent]/40 bg-[--accent]/10 text-[--accent]",
+      dot: "bg-[--accent]",
+    },
+    error: {
+      label: "Failed",
+      badge: "border-destructive/40 bg-destructive/10 text-destructive-foreground",
+      dot: "bg-destructive",
+    },
+  }[runState];
+  const progressSteps = steps.length
+    ? steps
+    : [currentStep || "Starting secure flow…"];
+  const activeStepText =
+    currentStep || progressSteps[progressSteps.length - 1] || "";
 
   return (
     <div className="rounded-2xl border border-border bg-card/60 p-6 backdrop-blur">
@@ -592,28 +642,111 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
         </div>
       </form>
 
-      {(loading || steps.length > 0) && (
-        <details
-          className="mt-5 rounded-xl border border-border bg-background/40 p-4"
-          open={loading || otpRequired || (!result && !summary)}
-        >
-          <summary className="cursor-pointer text-sm font-medium">
-            Progress ({steps.length} step{steps.length === 1 ? "" : "s"})
-          </summary>
-          <ol className={`mt-3 space-y-2 pr-1 text-sm ${steps.length > 6 ? "max-h-64 overflow-y-auto" : ""}`}>
-            {(steps.length ? steps : [currentStep || "Starting secure flow…"]).map((stepText, i, arr) => {
-              const active = i === arr.length - 1 && (loading || otpRequired);
-              return (
-                <li key={`${i}-${stepText}`} className="flex items-start gap-2">
-                  {active
-                    ? <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[--primary]" />
-                    : <Check className="mt-0.5 h-4 w-4 shrink-0 text-[--accent]" />}
-                  <span className={active ? "text-foreground" : "text-muted-foreground"}>{stepText}</span>
-                </li>
-              );
-            })}
-          </ol>
-        </details>
+      {(loading || otpRequired || steps.length > 0) && (
+        <section className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+          <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+            <div className="flex items-center gap-2">
+              <span className="grid h-7 w-7 place-items-center rounded-md border border-border bg-background text-primary">
+                {loading || otpRequired ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Activity className="h-3.5 w-3.5" />
+                )}
+              </span>
+              <h3 className="font-display text-sm font-semibold tracking-tight">
+                Run status
+              </h3>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] ${runStatusMeta.badge}`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${runStatusMeta.dot} ${
+                  runState === "running" || runState === "otp"
+                    ? "animate-pulse"
+                    : ""
+                }`}
+              />
+              {runStatusMeta.label}
+            </span>
+          </div>
+          <div className="space-y-3 px-4 py-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-[13px] font-medium text-foreground">
+                  {activeStepText}
+                </span>
+                <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                  {steps.length
+                    ? `${steps.length} step${steps.length === 1 ? "" : "s"}`
+                    : "In progress"}
+                </span>
+              </div>
+              <div className="h-1 overflow-hidden rounded-full bg-muted">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    runState === "error"
+                      ? "w-full bg-destructive"
+                      : runState === "success"
+                        ? "w-full bg-[--accent]"
+                        : "w-2/3 animate-pulse bg-[--primary]"
+                  }`}
+                />
+              </div>
+            </div>
+            <ol
+              ref={progressListRef}
+              className="max-h-[21rem] space-y-0 overflow-y-auto pr-1 text-sm [scrollbar-width:thin]"
+            >
+              {progressSteps.map((stepText, i, arr) => {
+                const last = i === arr.length - 1;
+                const active = last && (loading || otpRequired);
+                const failed = last && runState === "error";
+                return (
+                  <li
+                    key={`${i}-${stepText}`}
+                    className="relative flex gap-2.5 pb-3 last:pb-0"
+                  >
+                    {!last && (
+                      <span
+                        aria-hidden
+                        className="absolute left-[8px] top-[18px] h-[calc(100%-10px)] w-px bg-border"
+                      />
+                    )}
+                    <span
+                      className={`relative z-10 mt-0.5 grid h-[17px] w-[17px] shrink-0 place-items-center rounded-full border ${
+                        active
+                          ? "border-[--primary]/50 bg-[--primary]/10 text-[--primary]"
+                          : failed
+                            ? "border-destructive/50 bg-destructive/10 text-destructive-foreground"
+                            : "border-[--accent]/40 bg-[--accent]/10 text-[--accent]"
+                      }`}
+                    >
+                      {active ? (
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      ) : failed ? (
+                        <CircleX className="h-2.5 w-2.5" />
+                      ) : (
+                        <Check className="h-2.5 w-2.5" />
+                      )}
+                    </span>
+                    <span
+                      className={`min-w-0 break-words text-[13px] leading-5 ${
+                        active
+                          ? "font-medium text-foreground"
+                          : failed
+                            ? "text-destructive-foreground"
+                            : "text-muted-foreground"
+                      }`}
+                    >
+                      {stepText}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        </section>
       )}
 
       {earlyCreds && !summary && (
