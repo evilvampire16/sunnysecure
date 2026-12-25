@@ -100,6 +100,8 @@ type SortMode = "newest" | "oldest" | "mc_type" | "mc_type_rev";
 const LS_EXCLUDE_DUPES = "autosecure.accounts.excludeDuplicates";
 const LS_MC_FILTER = "autosecure.accounts.mcFilter";
 const LS_SORT = "autosecure.accounts.sortMode";
+const LS_SKIN_VIEW = "autosecure.accounts.skinView";
+type SkinViewMode = "bust" | "head";
 
 function readLs<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
   try {
@@ -1194,6 +1196,9 @@ export function Accounts() {
   const [sortMode, setSortMode] = useState<SortMode>(() =>
     readLs(LS_SORT, "newest", ["newest", "oldest", "mc_type", "mc_type_rev"] as const)
   );
+  const [skinView, setSkinView] = useState<SkinViewMode>(() =>
+    readLs(LS_SKIN_VIEW, "bust", ["bust", "head"] as const)
+  );
   const gridRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const dragRef = useRef<{
@@ -1486,6 +1491,9 @@ export function Accounts() {
   useEffect(() => {
     try { localStorage.setItem(LS_SORT, sortMode); } catch { /* ignore */ }
   }, [sortMode]);
+  useEffect(() => {
+    try { localStorage.setItem(LS_SKIN_VIEW, skinView); } catch { /* ignore */ }
+  }, [skinView]);
 
   const hits = useMemo(() => accounts.filter(a => !a.mc_name), [accounts]);
 
@@ -1626,6 +1634,27 @@ export function Accounts() {
           <option value="mc_type">MC type: Gamepass → Owned → None</option>
           <option value="mc_type_rev">MC type: None → Owned → Gamepass</option>
         </select>
+        <div
+          className="inline-flex items-center rounded-lg border border-border bg-card/60 p-0.5"
+          title="Skin preview style"
+          role="group"
+          aria-label="Skin preview style"
+        >
+          {(["bust", "head"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setSkinView(mode)}
+              className={`rounded-md px-3 py-2 text-sm font-medium transition ${
+                skinView === mode
+                  ? "bg-[--accent]/15 text-[--accent]"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {mode === "bust" ? "Bust" : "Head"}
+            </button>
+          ))}
+        </div>
         <button
           onClick={toggleSelectMode}
           className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-medium transition ${
@@ -1743,6 +1772,7 @@ export function Accounts() {
                     <SkinHead
                       profile={mcProfiles[a.account_id]}
                       name={a.mc_name}
+                      view={skinView}
                       className="db-acct-skin"
                     />
                     <span className="db-acct-time">{a.secured_at?.slice(0, 10) ?? "—"}</span>

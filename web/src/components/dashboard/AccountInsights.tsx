@@ -136,11 +136,12 @@ function CapeThumb({ url, alias }: { url?: string; alias: string }) {
   );
 }
 
-export function SkinHead({ profile, name, className }: { profile?: AnyRecord | null; name?: string; className?: string }) {
+export function SkinHead({ profile, name, className, view = "bust" }: { profile?: AnyRecord | null; name?: string; className?: string; view?: "bust" | "head" }) {
+  const [visageFailed, setVisageFailed] = useState(false);
   const [bustFailed, setBustFailed] = useState(false);
   const skinUrl = profile?.skin_url ? String(profile.skin_url) : "";
   const uuid = profile?.uuid ? String(profile.uuid) : "";
-  useEffect(() => { setBustFailed(false); }, [uuid, skinUrl]);
+  useEffect(() => { setVisageFailed(false); setBustFailed(false); }, [uuid, skinUrl, view]);
 
   if (!profile) {
     return (
@@ -150,12 +151,28 @@ export function SkinHead({ profile, name, className }: { profile?: AnyRecord | n
     );
   }
 
-  // "Bust" render: isometric half-body using the live Mojang texture.
-  if (uuid && skinUrl && !bustFailed) {
-    const hash = skinUrl.split("/").filter(Boolean).pop() || "";
+  const hash = skinUrl.split("/").filter(Boolean).pop()?.slice(0, 16) || "";
+
+  // Visage "bust" / "head": angled 3D renders from the live Mojang texture.
+  if (uuid && skinUrl && !visageFailed) {
     return (
       <img
-        src={`https://crafthead.net/bust/${encodeURIComponent(uuid)}?t=${encodeURIComponent(hash.slice(0, 16))}`}
+        src={`https://visage.surgeplay.com/${view}/256/${encodeURIComponent(uuid)}?t=${encodeURIComponent(hash)}`}
+        alt={name || "Minecraft skin"}
+        title={name || "Minecraft skin"}
+        className={className}
+        draggable={false}
+        referrerPolicy="no-referrer"
+        onError={() => setVisageFailed(true)}
+      />
+    );
+  }
+
+  // Fallback bust from Crafthead, then flat face crop from the official texture.
+  if (view === "bust" && uuid && skinUrl && !bustFailed) {
+    return (
+      <img
+        src={`https://crafthead.net/bust/${encodeURIComponent(uuid)}?t=${encodeURIComponent(hash)}`}
         alt={name || "Minecraft skin"}
         title={name || "Minecraft skin"}
         className={className}
