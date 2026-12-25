@@ -746,7 +746,88 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
               })}
             </ol>
           </div>
+          {otpRequired && (
+            <div className="space-y-2.5 border-t border-border/60 bg-[--primary]/5 px-4 py-3">
+              <p className="flex items-center gap-2 text-xs font-semibold text-[--primary]">
+                <KeyRound className="h-3.5 w-3.5" />
+                Enter verification code
+              </p>
+              <p className="text-[11px] leading-4 text-muted-foreground">
+                Sent to{" "}
+                <span className="break-all font-mono text-foreground">{otpEmail}</span>
+              </p>
+              <input
+                type="text"
+                value={otpCode}
+                autoFocus
+                onChange={(e) => setOtpCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    onSubmitOtp();
+                  }
+                }}
+                placeholder="12345678"
+                className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+              />
+              <button
+                type="button"
+                onClick={onSubmitOtp}
+                disabled={otpSubmitting || !otpCode.trim()}
+                className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
+              >
+                {otpSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Submit code
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {earlyCreds && !summary && (
+        <div className="mt-5 space-y-2 rounded-xl border border-[--accent]/40 bg-[--accent]/10 p-4">
+          <p className="text-sm font-medium">Credentials ready — save these now (securing continues…)</p>
+          <div className="space-y-1 break-all font-mono text-xs">
+            <div><span className="text-muted-foreground">Security Email: </span>{earlyCreds.security_email || "—"}</div>
+            <div><span className="text-muted-foreground">Password: </span>{earlyCreds.password || "—"}</div>
+            <div><span className="text-muted-foreground">Recovery Code: </span>{earlyCreds.recovery_code || "—"}</div>
+          </div>
         </div>
+      )}
+
+      {summary && (
+        <div className="mt-5 space-y-3 rounded-xl border border-[--accent]/40 bg-[--accent]/10 p-4">
+          <div>
+            <p className="text-sm font-medium">
+              {method.id === "totp" ? "Authenticator added — account summary" : "Secure complete — final account summary"}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {method.id === "totp"
+                ? "Save the authenticator secret; nothing else was changed."
+                : "Save these credentials; the account is ready."}
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[
+              ["Primary Email", summary.primary_email],
+              ["Security Email", summary.security_email],
+              ["Password", summary.password],
+              ["Recovery Code", summary.recovery_code],
+              ["Minecraft", summary.mc_name ? `${summary.mc_name}${summary.mc_method ? ` (${summary.mc_method})` : ""}` : null],
+              ...(summary.auth_secret && !["Disabled", "Failed", "Unknown"].includes(summary.auth_secret)
+                ? [["Authenticator Secret", summary.auth_secret]]
+                : []),
+            ].map(([label, value]) => (
+              <div key={String(label)} className="rounded-lg border border-border/60 bg-background/40 px-3 py-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</div>
+                <div className="mt-0.5 break-all font-mono text-xs text-foreground">{value || "—"}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+    </div>
   );
 }
 
