@@ -96,9 +96,12 @@ async def sync_existing_account(
             from securing.utils.ogi.get_orders import get_orders
 
             _progress(on_progress, "Syncing purchase history…")
-            orders = await get_orders(session, home_token)
+            orders = await get_orders(session, home_token, on_progress=on_progress)
             summary["orders"] = len(orders)
-            _progress(on_progress, f"Purchases synced: {len(orders)} transaction(s)")
+            if len(orders):
+                _progress(on_progress, f"Purchases synced: {len(orders)} transaction(s)")
+            else:
+                _progress(on_progress, "Purchases sync returned 0 transactions")
         except Exception as exc:
             log.warning("sync_existing_account orders failed: %s", exc)
             _progress(on_progress, f"Purchase history sync failed ({exc.__class__.__name__})")
@@ -142,10 +145,18 @@ async def sync_existing_account(
                 or owner_info.get("creationDate")
                 or owner_info.get("createdDate")
                 or owner_info.get("memberSince")
+                or owner_info.get("createdDateTime")
                 or account_created
             )
     except Exception as exc:
         log.warning("sync_existing_account owner info failed: %s", exc)
+    if not account_created and orders:
+        try:
+            from securing.utils.ogi.get_orders import earliest_order_date
+
+            account_created = earliest_order_date(orders)
+        except Exception:
+            pass
     summary["account_created"] = account_created
 
     try:
