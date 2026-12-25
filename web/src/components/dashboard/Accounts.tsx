@@ -1772,6 +1772,7 @@ export function Accounts() {
                     <SkinHead
                       profile={mcProfiles[a.account_id]}
                       name={a.mc_name}
+                      accountId={a.account_id}
                       view={skinView}
                       className="db-acct-skin"
                     />

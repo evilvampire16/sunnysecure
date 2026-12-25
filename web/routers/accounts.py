@@ -2,6 +2,7 @@ from minecraft.get_hypixel import get_hypixel_stats
 from minecraft.get_donut import get_donut_stats
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from database.database import DBConnection
 from web.config import require_auth
@@ -35,6 +36,8 @@ class MinecraftProfilesRequest(BaseModel):
 
 
 _MC_PROFILE_CACHE: dict[str, tuple[float, dict]] = {}
+_MC_RENDER_CACHE: dict[str, tuple[float, bytes]] = {}
+_RENDER_UA = "SunnySecure/1.0 (+https://jsec.ppagtool.sbs)"
 
 
 @router.post("/api/accounts/minecraft-profiles")
@@ -364,6 +367,67 @@ async def account_minecraft_profile(account_id: str, user: str = Depends(require
         "model": "auto-detect",
         "capes": capes,
     }
+
+
+@router.get("/api/accounts/{account_id}/minecraft-render/{view}")
+async def account_minecraft_render(account_id: str, view: str, user: str = Depends(require_auth)):
+    """Proxy an angled 3D bust/head render of the account's live skin."""
+    if view not in ("bust", "head"):
+        raise HTTPException(404, detail="Unknown render type.")
+
+    cached_profile = _MC_PROFILE_CACHE.get(account_id)
+    if cached_profile and time.time() - cached_profile[0] < 300:
+        prof = cached_profile[1]
+    else:
+        prof = await account_minecraft_profile(account_id, user)
+
+    uuid = str(prof.get("uuid") or "")
+    skin_url = str(prof.get("skin_url") or "")
+    if not uuid or not skin_url:
+        raise HTTPException(404, detail="Minecraft skin unavailable.")
+
+    key = f"{view}:{uuid}:{skin_url}"
+    now = time.time()
+    cached = _MC_RENDER_CACHE.get(key)
+    if cached and now - cached[0] < 1800:
+        return Response(
+            content=cached[1],
+            media_type="image/png",
+            headers={"Cache-Control": "private, max-age=1800"},
+        )
+
+    png: bytes | None = None
+    async with httpx.AsyncClient(
+        timeout=15.0,
+        headers={"User-Agent": _RENDER_UA},
+        follow_redirects=True,
+    ) as client:
+        try:
+            resp = await client.get(f"https://visage.surgeplay.com/{view}/256/{uuid}")
+            if resp.status_code == 200 and resp.content[:8] == b"\x89PNG\r\n\x1a\n":
+                png = resp.content
+        except Exception as exc:
+            log.debug("visage render failed for %s: %s", account_id, exc.__class__.__name__)
+        if png is None and view == "bust":
+            try:
+                resp = await client.get(f"https://crafthead.net/bust/{uuid}")
+                if resp.status_code == 200 and resp.content[:8] == b"\x89PNG\r\n\x1a\n":
+                    png = resp.content
+            except Exception as exc:
+                log.debug("crafthead render failed for %s: %s", account_id, exc.__class__.__name__)
+
+    if png is None:
+        raise HTTPException(404, detail="Render unavailable.")
+
+    if len(_MC_RENDER_CACHE) > 300:
+        for old_key, _ in sorted(_MC_RENDER_CACHE.items(), key=lambda kv: kv[1][0])[:100]:
+            _MC_RENDER_CACHE.pop(old_key, None)
+    _MC_RENDER_CACHE[key] = (now, png)
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=1800"},
+    )
 
 
 @router.post("/api/accounts/bulk-delete")

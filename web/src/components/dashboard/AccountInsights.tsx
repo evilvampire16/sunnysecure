@@ -136,12 +136,12 @@ function CapeThumb({ url, alias }: { url?: string; alias: string }) {
   );
 }
 
-export function SkinHead({ profile, name, className, view = "bust" }: { profile?: AnyRecord | null; name?: string; className?: string; view?: "bust" | "head" }) {
-  const [visageFailed, setVisageFailed] = useState(false);
+export function SkinHead({ profile, name, className, view = "bust", accountId }: { profile?: AnyRecord | null; name?: string; className?: string; view?: "bust" | "head"; accountId?: string }) {
+  const [renderFailed, setRenderFailed] = useState(false);
   const [bustFailed, setBustFailed] = useState(false);
   const skinUrl = profile?.skin_url ? String(profile.skin_url) : "";
   const uuid = profile?.uuid ? String(profile.uuid) : "";
-  useEffect(() => { setVisageFailed(false); setBustFailed(false); }, [uuid, skinUrl, view]);
+  useEffect(() => { setRenderFailed(false); setBustFailed(false); }, [uuid, skinUrl, view, accountId]);
 
   if (!profile) {
     return (
@@ -153,17 +153,16 @@ export function SkinHead({ profile, name, className, view = "bust" }: { profile?
 
   const hash = skinUrl.split("/").filter(Boolean).pop()?.slice(0, 16) || "";
 
-  // Visage "bust" / "head": angled 3D renders from the live Mojang texture.
-  if (uuid && skinUrl && !visageFailed) {
+  // Server-proxied angled 3D "bust" / "head" render from the live Mojang texture.
+  if (accountId && skinUrl && !renderFailed) {
     return (
       <img
-        src={`https://visage.surgeplay.com/${view}/256/${encodeURIComponent(uuid)}?t=${encodeURIComponent(hash)}`}
+        src={`/api/accounts/${encodeURIComponent(accountId)}/minecraft-render/${view}?t=${encodeURIComponent(hash)}`}
         alt={name || "Minecraft skin"}
         title={name || "Minecraft skin"}
         className={className}
         draggable={false}
-        referrerPolicy="no-referrer"
-        onError={() => setVisageFailed(true)}
+        onError={() => setRenderFailed(true)}
       />
     );
   }
