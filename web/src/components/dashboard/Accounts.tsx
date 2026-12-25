@@ -13,6 +13,7 @@ import {
 import { useNotifications, authHeaders } from "./context";
 import type { EmailEntry, EmailMessage } from "./types";
 import { AccountSummaryPanel, PurchasesPanel, SecureLogPanel, SkinHead } from "./AccountInsights";
+import { ProxyInfoPanel } from "./ProxyInfo";
 
 export type Account = {
   account_id: string;
@@ -1000,6 +1001,7 @@ export function AccountDetail({
         <AccountSummaryPanel detail={detail as any} mcProfile={mcProfile} />
         <PurchasesPanel detail={detail as any} />
         <SecureLogPanel detail={detail as any} />
+        <ProxyInfoPanel detail={detail as any} />
       </div>
 
       <div style={{ display: "flex", gap: "1.25rem", flexWrap: "wrap" }}>

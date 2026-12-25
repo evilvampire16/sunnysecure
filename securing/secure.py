@@ -175,11 +175,14 @@ async def startSecuringAccount(session: httpx.AsyncClient, email, device = None,
         return await get_msaauth(s, email, device, live, code, ppft)
 
     try:
+        from securing.utils.proxy import session_proxy_line
+
+        preserved_proxy_line = session_proxy_line(session)
         _progress("Logging in to the Microsoft account…")
         msaauth, session = await run_with_proxy_retry(
             session,
             _login,
-            new_session=lambda: get_session(email=email),
+            new_session=lambda: get_session(proxy_line=preserved_proxy_line, email=email),
             attempts=4,
             rotate_ssid_after=1,
             label="livedata-login",

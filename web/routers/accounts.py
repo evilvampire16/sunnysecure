@@ -35,6 +35,11 @@ class MinecraftProfilesRequest(BaseModel):
     account_ids: list[str] = Field(default_factory=list)
 
 
+class AccountMetaRequest(BaseModel):
+    account_label: str | None = None
+    seller_username: str | None = None
+
+
 _MC_PROFILE_CACHE: dict[str, tuple[float, dict]] = {}
 _MC_RENDER_CACHE: dict[str, tuple[float, bytes]] = {}
 _RENDER_UA = "SunnySecure/1.0 (+https://jsec.ppagtool.sbs)"
@@ -495,6 +500,20 @@ async def validate_accounts(body: ValidateRequest, user: str = Depends(require_a
     return {"ok": True, "results": results}
 
 
+@router.put("/api/accounts/{account_id}/meta")
+def update_account_meta(account_id: str, body: AccountMetaRequest, user: str = Depends(require_auth)):
+    label = (body.account_label or "").strip() or None
+    seller = (body.seller_username or "").strip() or None
+    if label and len(label) > 40:
+        raise HTTPException(400, detail="Label must be 40 characters or fewer.")
+    if seller and len(seller) > 64:
+        raise HTTPException(400, detail="Seller username must be 64 characters or fewer.")
+    with DBConnection() as db:
+        if not db.set_account_meta(account_id, label, seller):
+            raise HTTPException(404, detail="Account not found.")
+    return {"ok": True, "account_label": label, "seller_username": seller}
+
+
 @router.get("/api/accounts/{account_id}")
 def account_detail(account_id: str, user: str = Depends(require_auth)):
     with DBConnection() as db:
@@ -502,6 +521,22 @@ def account_detail(account_id: str, user: str = Depends(require_auth)):
         if not row:
             raise HTTPException(404, detail="Account not found.")
 
+        try:
+            from securing.utils.proxy import _load_proxy_cfg, get_assigned_proxy
+
+            cfg = _load_proxy_cfg()
+            labels = cfg.get("labels") if isinstance(cfg.get("labels"), dict) else {}
+            current_line = get_assigned_proxy(row.get("ms_email")) or ""
+            used_line = str(row.get("ms_proxy_used") or "").strip()
+            row["account_proxy"] = current_line or None
+            row["account_proxy_label"] = labels.get(current_line) if current_line else None
+            row["secure_proxy_used"] = used_line or None
+            row["secure_proxy_used_label"] = labels.get(used_line) if used_line else None
+        except Exception:
+            row.setdefault("account_proxy", None)
+            row.setdefault("account_proxy_label", None)
+            row.setdefault("secure_proxy_used", row.get("ms_proxy_used") or None)
+            row.setdefault("secure_proxy_used_label", None)
         return row
 
 

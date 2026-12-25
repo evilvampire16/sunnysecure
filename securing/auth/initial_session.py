@@ -2,7 +2,7 @@ import httpx
 
 from securing.utils.fingerprint import fingerprint_headers
 from securing.utils.cookies.safe_cookies import dedupe_cookies
-from securing.utils.proxy import build_proxy_url
+from securing.utils.proxy import build_proxy_url, get_assigned_proxy
 
 
 def get_session(
@@ -47,8 +47,11 @@ def get_session(
         trust_env=False,
         **kwargs,
     )
+    resolved_line = (proxy_line or "").strip()
+    if not resolved_line and email:
+        resolved_line = (get_assigned_proxy(email) or "").strip()
     client._autosecure_proxy_url = proxy_url
-    client._autosecure_proxy_line = proxy_line
+    client._autosecure_proxy_line = resolved_line or None
     client._autosecure_proxy_email = email
     return client
 

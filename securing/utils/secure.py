@@ -1355,6 +1355,15 @@ async def secure(
             _progress(f"Phone recovery flag: check failed ({exc.__class__.__name__})")
         
     try:
+        from securing.utils.proxy import get_assigned_proxy, session_proxy_line
+
+        proxy_used = session_proxy_line(session) or get_assigned_proxy(main_email) or ""
+        if proxy_used:
+            account_info["microsoft"]["proxy_used"] = proxy_used
+            secure_log.setdefault("summary", {})["proxy_used"] = proxy_used
+    except Exception:
+        pass
+    try:
         summary_log = {
             "previous": prev_info,
             "removed": secure_log.get("removed") or {},

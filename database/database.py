@@ -49,6 +49,8 @@ class DBConnection:
                 mc_uchange TEXT,
                 mc_capes TEXT,
                 mc_ssid TEXT,
+                account_label TEXT,
+                seller_username TEXT,
                 secured_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
@@ -157,6 +159,9 @@ class DBConnection:
             "ALTER TABLE secured_accounts ADD COLUMN mc_uuid TEXT",
             "ALTER TABLE secured_accounts ADD COLUMN ms_orders TEXT",
             "ALTER TABLE secured_accounts ADD COLUMN ms_secure_log TEXT",
+            "ALTER TABLE secured_accounts ADD COLUMN ms_proxy_used TEXT",
+            "ALTER TABLE secured_accounts ADD COLUMN account_label TEXT",
+            "ALTER TABLE secured_accounts ADD COLUMN seller_username TEXT",
         ):
             try:
                 self.cursor.execute(stmt)
@@ -313,8 +318,8 @@ class DBConnection:
                 ms_family, ms_devices, ms_cards,
                 ms_subscriptions_active, ms_subscriptions_canceled, ms_subscriptions_commercial,
                 mc_name, mc_method, mc_gamertag, mc_uchange, mc_capes, mc_ssid,
-                ms_account_created, mc_uuid, ms_orders, ms_secure_log
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ms_account_created, mc_uuid, ms_orders, ms_secure_log, ms_proxy_used
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             account_id,
             ms["email"], ms["security_email"], ms["password"], ms["recovery_code"], ms["auth_secret"],
@@ -325,6 +330,7 @@ class DBConnection:
             ms.get("account_created") or "", mc.get("uuid") or "",
             json.dumps(ms.get("orders") or []),
             json.dumps(ms.get("secure_log") or {}),
+            ms.get("proxy_used") or "",
         ))
         self.conn.commit()
 
@@ -363,7 +369,8 @@ class DBConnection:
         rows = self.cursor.execute("""
             SELECT account_id, ms_email, ms_security_email, ms_password, ms_recovery_code, ms_auth_secret,
                    mc_name, mc_method, mc_gamertag, mc_capes, secured_at,
-                   validation_status, validation_detail, validated_at
+                   validation_status, validation_detail, validated_at,
+                   account_label, seller_username
             FROM secured_accounts
             ORDER BY secured_at DESC
             LIMIT 100
@@ -372,6 +379,7 @@ class DBConnection:
             "account_id", "ms_email", "ms_security_email", "ms_password", "ms_recovery_code", "ms_auth_secret",
             "mc_name", "mc_method", "mc_gamertag", "mc_capes", "secured_at",
             "validation_status", "validation_detail", "validated_at",
+            "account_label", "seller_username",
         ]
         return [dict(zip(keys, row)) for row in rows]
 
@@ -456,7 +464,8 @@ class DBConnection:
                    ms_subscriptions_active, ms_subscriptions_canceled, ms_subscriptions_commercial,
                    mc_name, mc_method, mc_gamertag, mc_uchange, mc_capes, mc_ssid, secured_at,
                    validation_status, validation_detail, validated_at,
-                   ms_account_created, mc_uuid, ms_orders, ms_secure_log
+                   ms_account_created, mc_uuid, ms_orders, ms_secure_log, ms_proxy_used,
+                   account_label, seller_username
             FROM `secured_accounts` WHERE account_id = ?
         """, (account_id,)).fetchone()
 
@@ -470,7 +479,8 @@ class DBConnection:
             "ms_subscriptions_active", "ms_subscriptions_canceled", "ms_subscriptions_commercial",
             "mc_name", "mc_method", "mc_gamertag", "mc_uchange", "mc_capes", "mc_ssid", "secured_at",
             "validation_status", "validation_detail", "validated_at",
-            "ms_account_created", "mc_uuid", "ms_orders", "ms_secure_log",
+            "ms_account_created", "mc_uuid", "ms_orders", "ms_secure_log", "ms_proxy_used",
+            "account_label", "seller_username",
         ]
         data = dict(zip(keys, row))
         json_fields = [
@@ -613,6 +623,25 @@ class DBConnection:
             WHERE account_id = ?
             """,
             (status, detail, account_id),
+        )
+        self.conn.commit()
+        return True
+
+    def set_account_meta(
+        self,
+        account_id: str,
+        account_label: str | None = None,
+        seller_username: str | None = None,
+    ) -> bool:
+        if not self.is_valid_account_id(account_id):
+            return False
+        self.cursor.execute(
+            """
+            UPDATE secured_accounts
+            SET account_label = ?, seller_username = ?
+            WHERE account_id = ?
+            """,
+            (account_label, seller_username, account_id),
         )
         self.conn.commit()
         return True
@@ -1238,7 +1267,9 @@ class DBConnection:
                 sa.secured_at,
                 sa.validation_status,
                 sa.validation_detail,
-                sa.validated_at
+                sa.validated_at,
+                sa.account_label,
+                sa.seller_username
             FROM autobuy_sells abs
             LEFT JOIN autobuy_credits ac ON ac.id = abs.credit_id
             LEFT JOIN autobuy_users au ON au.discord_id = abs.discord_id
@@ -1261,6 +1292,7 @@ class DBConnection:
             "ms_recovery_code", "ms_auth_secret",
             "mc_name", "mc_method", "mc_gamertag", "mc_capes", "secured_at",
             "validation_status", "validation_detail", "validated_at",
+            "account_label", "seller_username",
         ]
         seen: set[str] = set()
         out: list[dict] = []

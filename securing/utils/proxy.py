@@ -244,9 +244,13 @@ def get_assigned_proxy(email: str | None) -> str | None:
     if not isinstance(assignments, dict):
         return None
     target = email.strip().lower()
+    lines = set(_proxy_lines_from_cfg(cfg))
     for key, value in assignments.items():
         if str(key).strip().lower() == target and value:
-            return str(value).strip()
+            val = str(value).strip()
+            if lines and val not in lines:
+                return None
+            return val
     return None
 
 
@@ -301,13 +305,12 @@ def ensure_account_proxy(
             assignments = {}
             proxy["assignments"] = assignments
 
-        existing = assignments.get(key)
-        if existing and _parse_line(str(existing)):
-            return str(existing).strip()
-
         lines = _proxy_lines_from_cfg(proxy)
         if not lines:
             return None
+        existing = assignments.get(key)
+        if existing and str(existing).strip() in lines:
+            return str(existing).strip()
 
         labels = proxy.get("labels") if isinstance(proxy.get("labels"), dict) else {}
         chosen = None
@@ -412,6 +415,18 @@ def build_proxy_url(
         url = _build_proxy_url_from_line(chosen, cfg)
         if url:
             return url
+    return None
+
+
+def session_proxy_line(session: httpx.AsyncClient | None) -> str | None:
+    if session is None:
+        return None
+    line = getattr(session, "_autosecure_proxy_line", None)
+    if isinstance(line, str) and line.strip():
+        return line.strip()
+    email = getattr(session, "_autosecure_proxy_email", None)
+    if email:
+        return get_assigned_proxy(email)
     return None
 
 
