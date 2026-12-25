@@ -10,7 +10,13 @@ log = logging.getLogger("bot")
 async def add_authenticator(session: httpx.AsyncClient, enable_tfa: bool = True) -> str:
     """Add an authenticator TOTP proof. Optionally enable the 2FA requirement."""
     proof_add = await session.get(
-        url="https://account.live.com/proofs/Add?mpsplit=2&apt=3&mkt=en-US"
+        url="https://account.live.com/proofs/Add?mpsplit=2&apt=3&mkt=en-US",
+        headers={
+            "host": "account.live.com",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Referer": "https://account.live.com/proofs/Manage",
+        },
+        follow_redirects=True,
     )
     body = proof_add.text or ""
 
@@ -23,8 +29,16 @@ async def add_authenticator(session: httpx.AsyncClient, enable_tfa: bool = True)
             re.I,
         )
     if not secret_m:
+        log.warning(
+            "add_authenticator: Add page missing secret status=%s url=%s len=%s snippet=%r",
+            proof_add.status_code,
+            proof_add.url,
+            len(body),
+            body[:300],
+        )
         raise RuntimeError(
-            f"add_authenticator: could not find TOTP secret (status={proof_add.status_code})"
+            "add_authenticator: could not find TOTP secret "
+            f"(status={proof_add.status_code}, url={proof_add.url})"
         )
     secret_key = secret_m.group(0).replace("&nbsp;", "").replace(" ", "").strip()
     # If we captured a long otpauth match group, prefer group 1
@@ -70,9 +84,18 @@ async def add_authenticator(session: httpx.AsyncClient, enable_tfa: bool = True)
             verify.status_code,
             (verify.text or "")[:200],
         )
+        raise RuntimeError(
+            f"add_authenticator: AddVerifyTotp failed "
+            f"(status={verify.status_code}, body={(verify.text or '')[:160]})"
+        )
+    log.info("AddVerifyTotp response: %s", (verify.text or "")[:300])
 
     if enable_tfa:
-        default_url = await session.get(url="https://account.live.com/proofs/EnableTfa")
+        default_url = await session.get(
+            url="https://account.live.com/proofs/EnableTfa",
+            headers={"host": "account.live.com"},
+            follow_redirects=True,
+        )
         enable_body = default_url.text or ""
         enable_m = re.search(r'"EnableTfa"\s*:\s*"([^"]+)"', enable_body)
         if enable_m:
