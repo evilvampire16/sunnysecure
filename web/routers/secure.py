@@ -168,6 +168,22 @@ def _flow_response(current_flow_id: str, state: dict) -> dict:
     }
 
 
+def _persist_flow(flow_id: str, state: dict) -> None:
+    try:
+        with DBConnection() as db:
+            db.save_secure_flow(
+                flow_id,
+                {
+                    "created": state.get("created", time.time()),
+                    "response": _flow_response(flow_id, state),
+                },
+                state.get("created", time.time()),
+                time.time(),
+            )
+    except Exception:
+        log.warning("failed to persist flow %s", flow_id, exc_info=True)
+
+
 @router.post("/api/secure/check")
 async def check_account_readonly(body: AccountCheckRequest, user: str = Depends(require_auth)):
     email = (body.email or "").strip()
@@ -211,7 +227,7 @@ def _new_flow_state() -> dict:
     }
 
 
-def _make_progress(state: dict):
+def _make_progress(state: dict, flow_id: str | None = None):
     def _progress(message: str) -> None:
         if not message:
             return
@@ -221,6 +237,8 @@ def _make_progress(state: dict):
             steps.append(message)
             if len(steps) > 120:
                 del steps[:-120]
+        if flow_id:
+            _persist_flow(flow_id, state)
     return _progress
 
 
@@ -249,10 +267,11 @@ async def finish_existing_flow(body: FinishFlowRequest, user: str = Depends(requ
     provider = _OtpPrompt(state, security_email)
 
     def _progress(message: str) -> None:
-        _make_progress(state)(message)
+        _make_progress(state, flow_id)(message)
 
     async def _on_credentials(creds: dict) -> None:
         state["credentials"] = creds
+        _persist_flow(flow_id, state)
 
     async def _runner() -> None:
         try:
@@ -285,9 +304,12 @@ async def finish_existing_flow(body: FinishFlowRequest, user: str = Depends(requ
                 final = f"Finished — {mc_name}" if mc_name else "Finished"
             if not steps or steps[-1] != final:
                 steps.append(final)
+            state["task"] = None
+            _persist_flow(flow_id, state)
 
     state["task"] = asyncio.create_task(_runner())
     _FLOWS[flow_id] = state
+    _persist_flow(flow_id, state)
     return {"status": "pending", "flow_id": flow_id}
 
 
@@ -312,7 +334,7 @@ async def add_totp_flow(body: TotpFlowRequest, user: str = Depends(require_auth)
     provider = _OtpPrompt(state, security_email)
 
     def _progress(message: str) -> None:
-        _make_progress(state)(message)
+        _make_progress(state, flow_id)(message)
 
     async def _runner() -> None:
         try:
@@ -338,9 +360,12 @@ async def add_totp_flow(body: TotpFlowRequest, user: str = Depends(require_auth)
                 final = "Failed"
             if not steps or steps[-1] != final:
                 steps.append(final)
+            state["task"] = None
+            _persist_flow(flow_id, state)
 
     state["task"] = asyncio.create_task(_runner())
     _FLOWS[flow_id] = state
+    _persist_flow(flow_id, state)
     return {"status": "pending", "flow_id": flow_id}
 
 
@@ -381,16 +406,10 @@ async def secure_recovery_flow(body: RecoveryFlowRequest, user: str = Depends(re
 
     async def _on_credentials(creds: dict) -> None:
         state["credentials"] = creds
+        _persist_flow(flow_id, state)
 
     def _progress(message: str) -> None:
-        if not message:
-            return
-        state["step"] = message
-        steps = state.setdefault("steps", [])
-        if not steps or steps[-1] != message:
-            steps.append(message)
-            if len(steps) > 120:
-                del steps[:-120]
+        _make_progress(state, flow_id)(message)
 
     async def _runner() -> None:
         try:
@@ -422,18 +441,50 @@ async def secure_recovery_flow(body: RecoveryFlowRequest, user: str = Depends(re
                     final = f"Finished — {mc_name}" if mc_name else "Finished"
                 if not steps or steps[-1] != final:
                     steps.append(final)
+            state["task"] = None
+            _persist_flow(flow_id, state)
 
     state["task"] = asyncio.create_task(_runner())
     _FLOWS[flow_id] = state
+    _persist_flow(flow_id, state)
     return {"status": "pending", "flow_id": flow_id}
 
 
 @router.get("/api/secure/recovery-flow/{flow_id}")
 async def get_recovery_flow(flow_id: str, user: str = Depends(require_auth)):
     state = _FLOWS.get(flow_id)
-    if not state:
-        raise HTTPException(404, "Securing flow not found or expired (the API may have restarted). Check the Accounts/logs before retrying.")
-    return _flow_response(flow_id, state)
+    if state:
+        response = _flow_response(flow_id, state)
+        try:
+            with DBConnection() as db:
+                db.save_secure_flow(
+                    flow_id,
+                    {"created": state.get("created", time.time()), "response": response},
+                    state.get("created", time.time()),
+                    time.time(),
+                )
+        except Exception:
+            log.warning("failed to persist polled flow %s", flow_id, exc_info=True)
+        return response
+
+    with DBConnection() as db:
+        saved = db.get_secure_flow(flow_id)
+    if saved and isinstance(saved.get("response"), dict):
+        response = dict(saved["response"])
+        if response.get("status") in ("pending", "otp_required"):
+            response.update({
+                "status": "done",
+                "ok": False,
+                "detail": (
+                    "Securing flow was interrupted (server restarted). "
+                    "Start again."
+                ),
+            })
+        return response
+    raise HTTPException(
+        404,
+        "Securing flow not found or expired. Start the flow again.",
+    )
 
 
 @router.post("/api/secure/recovery-flow/{flow_id}/otp")
@@ -444,7 +495,15 @@ async def submit_recovery_flow_otp(
 ):
     state = _FLOWS.get(flow_id)
     if not state:
-        raise HTTPException(404, "Securing flow not found or expired.")
+        with DBConnection() as db:
+            saved = db.get_secure_flow(flow_id)
+        if saved:
+            response = saved.get("response") if isinstance(saved.get("response"), dict) else {}
+            detail = response.get("detail") if response.get("status") == "done" else None
+            if response.get("status") in ("pending", "otp_required"):
+                detail = "Securing flow was interrupted (server restarted). Start again."
+            raise HTTPException(409, detail or "Securing flow expired — start the flow again.")
+        raise HTTPException(404, "Securing flow not found or expired. Start the flow again.")
 
     code = (body.code or "").strip()
     if not code:

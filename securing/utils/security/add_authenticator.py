@@ -19,12 +19,24 @@ async def add_authenticator(session: httpx.AsyncClient, enable_tfa: bool = True)
         follow_redirects=True,
     )
     body = proof_add.text or ""
+    final_url = str(proof_add.url or "")
+    if "login.live.com" in final_url or "error.aspx" in final_url:
+        raise RuntimeError(
+            "add_authenticator: Add page redirected to "
+            f"{final_url.split('?', 1)[0]} — account.live.com session not authorized"
+        )
 
     secret_m = re.search(r"[a-z0-9]{4}(?:&nbsp;[a-z0-9]{4}){3}", body, re.I)
     if not secret_m:
-        # Alternate layouts: spaced secret without nbsp, or data-secret attrs
         secret_m = re.search(
-            r"(?:secret|SecretKey|otpauth)[^A-Z0-9]*([A-Z2-7]{16,64})",
+            r"otpauth://totp/[^\"']*?[?&]secret=([A-Z2-7]{16,64})",
+            body,
+            re.I,
+        )
+    if not secret_m:
+        # Alternate layouts: JSON/data-secret attrs or spaced secret groups
+        secret_m = re.search(
+            r"(?:secretKey|secret_key|totpSecret|secret)[^A-Z0-9]{0,20}([A-Z2-7]{16,64})",
             body,
             re.I,
         )
@@ -78,17 +90,35 @@ async def add_authenticator(session: httpx.AsyncClient, enable_tfa: bool = True)
         },
         follow_redirects=True,
     )
+    verify_text = verify.text or ""
     if verify.status_code >= 400:
         log.warning(
             "AddVerifyTotp status=%s body=%s",
             verify.status_code,
-            (verify.text or "")[:200],
+            verify_text[:200],
         )
         raise RuntimeError(
             f"add_authenticator: AddVerifyTotp failed "
-            f"(status={verify.status_code}, body={(verify.text or '')[:160]})"
+            f"(status={verify.status_code}, body={verify_text[:160]})"
         )
-    log.info("AddVerifyTotp response: %s", (verify.text or "")[:300])
+    try:
+        verify_data = verify.json()
+    except Exception:
+        verify_data = None
+    if isinstance(verify_data, dict):
+        err = verify_data.get("error") or verify_data.get("Error")
+        if err:
+            raise RuntimeError(
+                f"add_authenticator: AddVerifyTotp rejected code ({str(err)[:160]})"
+            )
+        success = verify_data.get("Success")
+        if success is None:
+            success = verify_data.get("isSuccess")
+        if success is False:
+            raise RuntimeError(
+                f"add_authenticator: AddVerifyTotp did not succeed ({verify_text[:160]})"
+            )
+    log.info("AddVerifyTotp response: %s", verify_text[:300])
 
     if enable_tfa:
         default_url = await session.get(

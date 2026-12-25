@@ -158,6 +158,15 @@ def _session_id_from_user(username: str) -> str:
     return _session_id_from_creds(username, "")
 
 
+def _has_rotatable_session(username: str, password: str) -> bool:
+    return bool(
+        _SSID_RE.search(username)
+        or _VAULT_S_RE.search(username)
+        or _IPROYAL_SESSION_RE.search(password)
+        or _IPROYAL_SESSION_RE.search(username)
+    )
+
+
 def _rotate_sticky(username: str, password: str) -> tuple[str, str]:
     """Mint a fresh sticky session id for the configured provider.
 
@@ -251,8 +260,20 @@ def _build_proxy_url_from_line(line: str, cfg: dict) -> str | None:
     host = (cfg.get("host_override") or base["host"]).strip()
     url = f"{scheme}://{user_q}:{pass_q}@{host}:{base['port']}"
     sid = _session_id_from_creds(user, password)
-    print(f"[~] - Proxy sticky s={sid} via {host}:{base['port']} ({scheme})")
-    log.info("Using proxy %s:%s session=%s scheme=%s", host, base["port"], sid, scheme)
+    if sid == "?":
+        print(
+            f"[~] - Proxy {host}:{base['port']} ({scheme}, static session — "
+            "credentials do not contain a rotatable session id)"
+        )
+        log.info(
+            "Using proxy %s:%s session=static scheme=%s",
+            host,
+            base["port"],
+            scheme,
+        )
+    else:
+        print(f"[~] - Proxy sticky s={sid} via {host}:{base['port']} ({scheme})")
+        log.info("Using proxy %s:%s session=%s scheme=%s", host, base["port"], sid, scheme)
     return url
 
 
@@ -415,14 +436,6 @@ async def run_with_proxy_retry(
     label: str = "request",
     email: str | None = None,
 ) -> tuple[T, httpx.AsyncClient]:
-    """Run ``factory(session)``, retrying proxy/connect failures.
-
-    After each transport error the client is replaced (dead tunnels rarely recover).
-    Once failures reach ``rotate_ssid_after`` (default 2), logs explicitly that a
-    **new sticky SSID** is being minted via ``new_session()`` / ``build_proxy_url``.
-
-    Returns ``(result, session)`` — caller must keep using the returned session.
-    """
     if attempts < 1:
         attempts = 1
     if rotate_ssid_after < 1:
@@ -438,6 +451,17 @@ async def run_with_proxy_retry(
             return result, current
         except PROXY_TRANSPORT_ERRORS as exc:
             last_exc = exc
+            err_text = str(getattr(exc, "__cause__", None) or exc)
+            auth_failed = "407" in err_text or "proxy authentication required" in err_text.lower()
+            if auth_failed:
+                log.error(
+                    "proxy auth failed (407) for %s (%s): %s — not retrying same credentials",
+                    who,
+                    label,
+                    err_text[:200],
+                )
+                print(f"[X] - Proxy authentication failed (407) on {label} — check proxy credentials")
+                break
             rotate = attempt >= rotate_ssid_after
             log.warning(
                 "proxy retry %s/%s for %s (%s): %s — %s",

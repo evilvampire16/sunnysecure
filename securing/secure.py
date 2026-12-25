@@ -257,6 +257,33 @@ async def startSecuringAccount(session: httpx.AsyncClient, email, device = None,
                     if totp_enable_tfa
                     else "Adding authenticator login method (2FA requirement off)…"
                 )
+                tokens: dict = {}
+                apicanary = None
+                try:
+                    from securing.utils.security.sync_account import (
+                        bootstrap_proofs_session,
+                        sync_existing_account,
+                    )
+
+                    tokens, apicanary = await bootstrap_proofs_session(
+                        session, on_progress
+                    )
+                    if totp_account_id:
+                        with DBConnection() as db:
+                            sync_row = db.get_secured_account(totp_account_id)
+                        if sync_row:
+                            _progress("Syncing account data and cleanup…")
+                            await sync_existing_account(
+                                session,
+                                totp_account_id,
+                                sync_row,
+                                tokens=tokens,
+                                apicanary=apicanary,
+                                on_progress=on_progress,
+                            )
+                except Exception as exc:
+                    logging.exception("totp bootstrap/sync failed for %s", email)
+                    _progress(f"Account sync skipped ({exc.__class__.__name__})")
                 try:
                     from securing.utils.security.add_authenticator import add_authenticator
 
@@ -265,12 +292,15 @@ async def startSecuringAccount(session: httpx.AsyncClient, email, device = None,
                     )
                 except Exception as exc:
                     logging.exception("add_authenticator failed for %s", email)
-                    return _reject_failure(
-                        email,
-                        f"Failed to add authenticator: {format_exception_reason(exc)}",
-                        account,
-                        credentials_changed=False,
-                    )
+                    reason = f"Failed to add authenticator: {format_exception_reason(exc)}"
+                    _progress(reason)
+                    return {
+                        "failed": True,
+                        "reason": reason,
+                        "error": reason,
+                        "totp_stage": "add_authenticator",
+                        "account_id": totp_account_id,
+                    }
                 if totp_account_id:
                     try:
                         with DBConnection() as db:

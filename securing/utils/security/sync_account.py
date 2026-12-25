@@ -1,0 +1,233 @@
+"""Backfill data and run cleanup for an already-secured account.
+
+Used after logging in for the Add TOTP flow so older accounts pick up the
+newer order-history/profile capture and extra cleanup steps without a full
+re-secure.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from database.database import DBConnection
+
+log = logging.getLogger(__name__)
+
+
+def _progress(cb, message: str) -> None:
+    if cb is None:
+        return
+    try:
+        cb(message)
+    except Exception:
+        pass
+
+
+async def bootstrap_proofs_session(session, on_progress=None) -> tuple[dict, str | None]:
+    """Establish the account.live.com/proofs session (AMC, canary, AMRP)."""
+    tokens: dict = {}
+    apicanary: str | None = None
+
+    try:
+        from securing.utils.cookies.get_amc import get_amc
+
+        tokens = await get_amc(session) or {}
+    except Exception as exc:
+        log.warning("bootstrap_proofs_session get_amc failed: %s", exc)
+        _progress(on_progress, f"Account session bootstrap: AMC tokens failed ({exc.__class__.__name__})")
+
+    try:
+        from securing.utils.cookies.get_cookies import get_cookies
+
+        apicanary = await get_cookies(session)
+    except Exception as exc:
+        log.warning("bootstrap_proofs_session get_cookies failed: %s", exc)
+
+    try:
+        from securing.utils.cookies.get_amrp import get_amrp
+        from securing.utils.cookies.get_t import get_t
+
+        t = await get_t(session)
+        if t:
+            await get_amrp(session, t)
+    except Exception as exc:
+        log.warning("bootstrap_proofs_session AMRP failed: %s", exc)
+
+    if not apicanary:
+        try:
+            from securing.utils.cookies.get_cookies import get_cookies
+
+            apicanary = await get_cookies(session)
+        except Exception:
+            pass
+    return tokens, apicanary
+
+
+async def sync_existing_account(
+    session,
+    account_id: str,
+    row: dict,
+    *,
+    tokens: dict | None = None,
+    apicanary: str | None = None,
+    on_progress=None,
+) -> dict:
+    """Fetch orders/profile metadata, run cleanup, and report phone proofs."""
+    summary: dict[str, Any] = {
+        "orders": None,
+        "mc_uuid": None,
+        "account_created": None,
+        "cards_removed": [],
+        "billing_addresses_updated": [],
+        "xbox_contact_updated": False,
+        "content_devices_removed": [],
+        "phone_proofs_remaining": None,
+    }
+    if tokens is None:
+        tokens, apicanary = await bootstrap_proofs_session(session, on_progress)
+    email = str(row.get("ms_email") or "").strip()
+    home_token = tokens.get("home") if isinstance(tokens, dict) else None
+    profile_token = tokens.get("profile") if isinstance(tokens, dict) else None
+
+    orders = None
+    if home_token:
+        try:
+            from securing.utils.ogi.get_orders import get_orders
+
+            _progress(on_progress, "Syncing purchase history…")
+            orders = await get_orders(session, home_token)
+            summary["orders"] = len(orders)
+            _progress(on_progress, f"Purchases synced: {len(orders)} transaction(s)")
+        except Exception as exc:
+            log.warning("sync_existing_account orders failed: %s", exc)
+            _progress(on_progress, f"Purchase history sync failed ({exc.__class__.__name__})")
+    else:
+        _progress(on_progress, "Purchase history sync skipped (no home token)")
+
+    mc_uuid = row.get("mc_uuid")
+    ssid = str(row.get("mc_ssid") or "").strip()
+    if ssid and ssid != "false":
+        try:
+            from minecraft.get_profile import get_profile
+
+            prof = await get_profile(ssid)
+            if isinstance(prof, dict) and prof.get("uuid"):
+                mc_uuid = str(prof["uuid"])
+        except Exception as exc:
+            log.warning("sync_existing_account MC profile failed: %s", exc)
+    summary["mc_uuid"] = mc_uuid
+
+    account_created = row.get("ms_account_created")
+    try:
+        from securing.utils.ogi.get_owner_info import get_owner_info
+
+        owner_info = (
+            await get_owner_info(session, profile_token)
+            if profile_token
+            else {}
+        )
+        if not isinstance(owner_info, dict):
+            owner_info = {}
+        if not owner_info.get("firstName") and not owner_info.get("signInEmail"):
+            from securing.utils.ogi.owner_from_jwt import owner_info_from_amc_jwt
+
+            jwt_info = owner_info_from_amc_jwt(session)
+            if jwt_info:
+                owner_info = {**jwt_info, **{k: v for k, v in owner_info.items() if v}}
+        if owner_info:
+            account_created = (
+                owner_info.get("accountCreatedDate")
+                or owner_info.get("accountCreated")
+                or owner_info.get("creationDate")
+                or owner_info.get("createdDate")
+                or owner_info.get("memberSince")
+                or account_created
+            )
+    except Exception as exc:
+        log.warning("sync_existing_account owner info failed: %s", exc)
+    summary["account_created"] = account_created
+
+    try:
+        with DBConnection() as db:
+            db.update_account_sync(
+                account_id,
+                orders=orders,
+                mc_uuid=mc_uuid,
+                account_created=account_created,
+            )
+    except Exception as exc:
+        log.exception("sync_existing_account DB update failed: %s", exc)
+
+    try:
+        from securing.utils.security.extra_cleanup import (
+            remove_payment_cards,
+            remove_store_content_devices,
+            update_billing_address_emails,
+            update_xbox_contact_preferences,
+        )
+
+        _progress(on_progress, "Running extra account cleanup…")
+        cards = row.get("ms_cards") if isinstance(row.get("ms_cards"), list) else []
+        if home_token:
+            try:
+                from securing.utils.ogi.get_cards import get_cards
+
+                fresh = await get_cards(session, home_token)
+                if isinstance(fresh, dict) and isinstance(fresh.get("paymentInstruments"), list):
+                    cards = fresh.get("paymentInstruments")
+            except Exception as exc:
+                log.warning("sync_existing_account get_cards failed: %s", exc)
+
+        card_res = await remove_payment_cards(session, cards, on_progress=on_progress)
+        summary["cards_removed"] = (card_res or {}).get("removed") or []
+
+        addr_res = await update_billing_address_emails(session, email, on_progress=on_progress)
+        summary["billing_addresses_updated"] = (addr_res or {}).get("updated") or []
+
+        xbox_res = await update_xbox_contact_preferences(session, email, on_progress=on_progress)
+        summary["xbox_contact_updated"] = bool((xbox_res or {}).get("updated"))
+
+        dev_res = await remove_store_content_devices(session, home_token, on_progress=on_progress)
+        summary["content_devices_removed"] = (dev_res or {}).get("removed") or []
+    except Exception as exc:
+        log.warning("sync_existing_account cleanup soft-fail: %s", exc)
+        _progress(on_progress, f"Extra cleanup failed ({exc.__class__.__name__})")
+
+    try:
+        from securing.utils.security.remove_proof import _extract_json_value
+
+        proofs_resp = await session.get(
+            "https://account.live.com/proofs/manage/additional"
+            "?mkt=en-US&refd=account.microsoft.com&refp=security",
+            headers={
+                "Accept-Language": "en-US,en;q=0.5",
+                "Referer": "https://login.live.com/",
+            },
+            follow_redirects=True,
+        )
+        html = proofs_resp.text or ""
+        if "login.live.com/login.srf" in str(proofs_resp.url) or "Help us protect" in html:
+            summary["phone_proofs_remaining"] = None
+            _progress(on_progress, "Phone proof check: security page not accessible in this session")
+        else:
+            phone_count = 0
+            for key in ("smsProofs", "phoneProofs"):
+                for proof in _extract_json_value(html, key) or []:
+                    if isinstance(proof, dict) and (
+                        proof.get("proofId") or proof.get("encryptedProofId")
+                    ):
+                        phone_count += 1
+            summary["phone_proofs_remaining"] = phone_count
+            if phone_count:
+                _progress(
+                    on_progress,
+                    f"Phone proofs remaining: {phone_count} — remove them in Microsoft security settings",
+                )
+            else:
+                _progress(on_progress, "Phone proofs: none remaining (HasPhone flag is stale)")
+    except Exception as exc:
+        log.warning("sync_existing_account phone proof check soft-fail: %s", exc)
+
+    _progress(on_progress, "Account data sync/cleanup finished")
+    return summary

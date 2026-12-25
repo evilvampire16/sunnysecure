@@ -1,5 +1,6 @@
 import sqlite3
 import json
+import time
 
 class DBConnection:
     def __init__(self) -> None:
@@ -128,6 +129,13 @@ class DBConnection:
                 channel_id INTEGER NOT NULL,
                 guild_id INTEGER,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS `secure_flows` (
+                flow_id TEXT PRIMARY KEY,
+                data TEXT NOT NULL,
+                created_at REAL,
+                updated_at REAL
             );
         """)
         self.conn.commit()
@@ -494,6 +502,93 @@ class DBConnection:
         )
         self.conn.commit()
         return True
+
+    def update_account_sync(
+        self,
+        account_id: str,
+        *,
+        orders: list | None = None,
+        mc_uuid: str | None = None,
+        account_created: str | None = None,
+    ) -> bool:
+        if not self.is_valid_account_id(account_id):
+            return False
+        fields: list[str] = []
+        params: list = []
+        if orders is not None:
+            fields.append("ms_orders = ?")
+            params.append(json.dumps(orders))
+        if mc_uuid:
+            fields.append("mc_uuid = ?")
+            params.append(mc_uuid)
+        if account_created:
+            fields.append("ms_account_created = ?")
+            params.append(account_created)
+        if not fields:
+            return False
+        params.append(account_id)
+        self.cursor.execute(
+            f"UPDATE secured_accounts SET {', '.join(fields)} WHERE account_id = ?",
+            params,
+        )
+        self.conn.commit()
+        return True
+
+    def save_secure_flow(self, flow_id: str, data: dict, created_at: float, updated_at: float) -> None:
+        self.cursor.execute(
+            """
+            INSERT INTO secure_flows (flow_id, data, created_at, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(flow_id) DO UPDATE SET
+                data = excluded.data,
+                updated_at = excluded.updated_at
+            """,
+            (flow_id, json.dumps(data), created_at, updated_at),
+        )
+        self.conn.commit()
+
+    def get_secure_flow(self, flow_id: str) -> dict | None:
+        row = self.cursor.execute(
+            "SELECT data FROM secure_flows WHERE flow_id = ?",
+            (flow_id,),
+        ).fetchone()
+        if not row:
+            return None
+        try:
+            data = json.loads(row[0])
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    def mark_stale_secure_flows_failed(self, error: str) -> int:
+        rows = self.cursor.execute(
+            "SELECT flow_id, data, created_at FROM secure_flows"
+        ).fetchall()
+        changed = 0
+        now = time.time()
+        for flow_id, raw, created_at in rows:
+            try:
+                data = json.loads(raw)
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+            response = data.get("response") if isinstance(data.get("response"), dict) else {}
+            if response.get("status") not in ("pending", "otp_required"):
+                continue
+            response = dict(response)
+            response["status"] = "done"
+            response["ok"] = False
+            response["detail"] = error
+            data["response"] = response
+            self.cursor.execute(
+                "UPDATE secure_flows SET data = ?, updated_at = ? WHERE flow_id = ?",
+                (json.dumps(data), now, flow_id),
+            )
+            changed += 1
+        if changed:
+            self.conn.commit()
+        return changed
 
     def set_account_validation(
         self,

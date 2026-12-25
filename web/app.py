@@ -10,6 +10,9 @@ app = FastAPI()
 
 with DBConnection() as _db:
     _db.setup_tables()
+    _db.mark_stale_secure_flows_failed(
+        "Server restarted during securing — the flow was interrupted. Start again."
+    )
 
 app.state.limiter = limiter
 app.add_middleware(SlowAPIMiddleware)

@@ -401,8 +401,8 @@ async def add_totp_secure(
     _progress("Logging in to Microsoft account…")
 
     async def _otp_login(s):
-        max_otp_rounds = 3
-        otp_timeout_s = 60
+        max_otp_rounds = 1
+        otp_timeout_s = 90
         code = None
         flowtoken = None
         last_auth_error = None
@@ -441,8 +441,8 @@ async def add_totp_secure(
                 email,
                 last_auth_error
                 or (
-                    f"Timed out waiting for OTP after {max_otp_rounds} "
-                    "sends at the security email."
+                    f"Timed out waiting for OTP ({otp_timeout_s}s). "
+                    "Start the flow again to request a new code."
                 ),
                 security_email=security_email,
                 password=password,
@@ -511,20 +511,41 @@ async def add_totp_secure(
                     credentials_changed=False,
                 )
         await polish_host(s, msaauth)
+        _progress("Syncing account data and cleanup…")
+        tokens: dict = {}
+        apicanary = None
+        try:
+            from securing.utils.security.sync_account import (
+                bootstrap_proofs_session,
+                sync_existing_account,
+            )
+
+            tokens, apicanary = await bootstrap_proofs_session(s, on_progress)
+            await sync_existing_account(
+                s,
+                account_id,
+                row,
+                tokens=tokens,
+                apicanary=apicanary,
+                on_progress=on_progress,
+            )
+        except Exception as exc:
+            logging.exception("totp password sync failed for %s", email)
+            _progress(f"Account sync skipped ({exc.__class__.__name__})")
         _progress("Adding authenticator login method…")
         from securing.utils.security.add_authenticator import add_authenticator
 
         try:
             auth_secret = await add_authenticator(s, enable_tfa=enable_tfa)
         except Exception as exc:
-            return _failure_result(
-                email,
-                f"Failed to add authenticator: {format_exception_reason(exc)}",
-                security_email=security_email,
-                password=password,
-                recovery_code=recovery_code,
-                credentials_changed=False,
-            )
+            reason = f"Failed to add authenticator: {format_exception_reason(exc)}"
+            return {
+                "failed": True,
+                "reason": reason,
+                "error": reason,
+                "totp_stage": "add_authenticator",
+                "account_id": account_id,
+            }
         with DBConnection() as db:
             db.set_account_auth_secret(account_id, auth_secret)
         _progress(
@@ -550,33 +571,38 @@ async def add_totp_secure(
             email=email,
         )
         if isinstance(account, dict) and account.get("failed"):
-            otp_reason = str(account.get("reason") or "Email OTP login failed.")
-            _progress("Email OTP failed — trying password login…")
-            try:
-                await close_session(session)
-            except Exception:
-                pass
-            session = _new_session()
-            pw_account, session = await run_with_proxy_retry(
-                session,
-                _password_login,
-                new_session=_new_session,
-                attempts=4,
-                rotate_ssid_after=2,
-                label="totp-password-login",
-                email=email,
-            )
-            if isinstance(pw_account, dict) and pw_account.get("failed"):
-                pw_reason = str(pw_account.get("reason") or "Password login failed.")
-                if "email verification" in pw_reason.lower() or "i5600" in pw_reason.lower():
-                    pw_account["reason"] = (
-                        f"{otp_reason} Password login also requires the same "
-                        "email OTP, so it cannot bypass the block."
-                    )
-                else:
-                    pw_account["reason"] = f"{otp_reason} Password fallback: {pw_reason}"
-                pw_account["account_id"] = account_id
-            account = pw_account
+            if account.get("totp_stage") == "add_authenticator":
+                account.setdefault("account_id", account_id)
+            else:
+                otp_reason = str(account.get("reason") or "Email OTP login failed.")
+                _progress("Email OTP failed — trying password login…")
+                try:
+                    await close_session(session)
+                except Exception:
+                    pass
+                session = _new_session()
+                pw_account, session = await run_with_proxy_retry(
+                    session,
+                    _password_login,
+                    new_session=_new_session,
+                    attempts=4,
+                    rotate_ssid_after=2,
+                    label="totp-password-login",
+                    email=email,
+                )
+                if isinstance(pw_account, dict) and pw_account.get("failed"):
+                    pw_reason = str(pw_account.get("reason") or "Password login failed.")
+                    if pw_account.get("totp_stage") == "add_authenticator":
+                        pw_account["reason"] = pw_reason
+                    elif "email verification" in pw_reason.lower() or "i5600" in pw_reason.lower():
+                        pw_account["reason"] = (
+                            f"{otp_reason} Password login also requires the same "
+                            "email OTP, so it cannot bypass the block."
+                        )
+                    else:
+                        pw_account["reason"] = f"{otp_reason} Password fallback: {pw_reason}"
+                    pw_account["account_id"] = account_id
+                account = pw_account
     except Exception as exc:
         logging.exception("add_totp_secure failed for %s", email)
         reason = format_exception_reason(exc)
