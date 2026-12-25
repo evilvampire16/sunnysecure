@@ -797,6 +797,11 @@ async def _elevate_for_names_manage(
     if canary and _is_names_manage_html(text):
         return text, canary, _emails_from_manage(text)
 
+    pwd = (password or "").strip()
+    pwd_ok = bool(pwd) and pwd not in ("Couldn't Change!", "Unknown", "?")
+    inbox = (security_email or "").strip().lower()
+    inbox_ok = bool(inbox) and inbox not in ("couldn't change!", "unknown") and "@" in inbox
+
     pid = _page_id(text)
     needs_i5600 = pid == "i5600" or (
         "help us protect" in text.lower() and "arrUserProofs" in text
@@ -810,15 +815,55 @@ async def _elevate_for_names_manage(
             and _extract_email_otc_proof(text) is not None
         )
     )
+    # Passwordless email-OTP sessions satisfy the login but not the MFA step-up
+    # that AddAssocId requires; Microsoft then asks for the missing factor
+    # (password) on an i5030 login page instead of the email-OTC i5600 page.
+    needs_password = pid == "i5030" or (
+        not needs_i5600 and not needs_oauth and "passwd" in text.lower()
+    )
+    if (
+        needs_password
+        and pwd_ok
+        and account_email
+        and "@" in str(account_email)
+    ):
+        from securing.utils.security_information import _try_password_on_login_page
+
+        print("[~] - names/manage requires password re-auth — trying password…")
+        resp_pw = await _try_password_on_login_page(
+            session,
+            text,
+            account_email=str(account_email),
+            password=pwd,
+        )
+        if resp_pw is not None:
+            text = await _follow_post_auth_forms(
+                session,
+                resp_pw.text or "",
+                str(getattr(resp_pw, "url", "")),
+            )
+            canary = _extract_canary(text) if _is_names_manage_html(text) else None
+            if canary and _is_names_manage_html(text):
+                return text, canary, _emails_from_manage(text)
+            pid = _page_id(text)
+            needs_i5600 = pid == "i5600" or (
+                "help us protect" in text.lower() and "arrUserProofs" in text
+            )
+            needs_oauth = (
+                "acr_values" in text.lower()
+                or "urn:microsoft:policies:mfa" in text.lower()
+                or (
+                    "oauth20_authorize" in text.lower()
+                    and _extract_email_otc_proof(text) is not None
+                )
+            )
+            if not needs_i5600 and not needs_oauth:
+                return await _get_manage(session)
 
     if not needs_i5600 and not needs_oauth:
         # Re-hit manage after form chasing
         return await _get_manage(session)
 
-    pwd = (password or "").strip()
-    pwd_ok = bool(pwd) and pwd not in ("Couldn't Change!", "Unknown", "?")
-    inbox = (security_email or "").strip().lower()
-    inbox_ok = bool(inbox) and inbox not in ("couldn't change!", "unknown") and "@" in inbox
     if not pwd_ok and not inbox_ok:
         print("[X] - names/manage blocked by SA elevation and no security email/password")
         return text, None, _emails_from_manage(text)
