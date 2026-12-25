@@ -66,6 +66,16 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
     password?: string;
     recovery_code?: string;
   } | null>(null);
+  const [summary, setSummary] = useState<{
+    primary_email?: string | null;
+    security_email?: string | null;
+    password?: string | null;
+    recovery_code?: string | null;
+    auth_secret?: string | null;
+    mc_name?: string | null;
+    mc_method?: string | null;
+    mc_gamertag?: string | null;
+  } | null>(null);
   const toastIdRef = useRef<string | number | undefined>(undefined);
 
   useEffect(() => {
@@ -86,17 +96,18 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
       .catch(() => {});
   }, [method.id]);
 
-  function finish(ok: boolean, message: string, mcName?: string) {
+  function finish(ok: boolean, message: string, mcName?: string, extraDetail?: string) {
     const identifier = method.bulk ? "entries" : email;
     setResult({ ok, message });
     setLoading(false);
     setOtpRequired(false);
+    const detail = [mcName ? `Minecraft: ${mcName}` : "", extraDetail || ""].filter(Boolean).join(" · ");
     if (ok) {
       toast.success(`Secured ${identifier}`, {
         id: toastIdRef.current,
-        description: mcName ? `Minecraft: ${mcName}` : "Completed successfully",
+        description: detail || "Completed successfully",
       });
-      addNotification(`Secured ${identifier}`, mcName ? `Minecraft: ${mcName}` : "Completed successfully");
+      addNotification(`Secured ${identifier}`, detail || "Completed successfully");
     } else {
       toast.error(`Failed to secure ${identifier}`, {
         id: toastIdRef.current,
@@ -127,8 +138,15 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
         }
         if (data.status === "done") {
           if (data.ok) {
-            const mcName = data.mc_name;
-            finish(true, `Secured successfully${mcName ? ` — ${mcName}` : ""}.`, mcName);
+            if (data.summary) setSummary(data.summary);
+            const mcName = data.summary?.mc_name || data.mc_name;
+            const primary = data.summary?.primary_email;
+            finish(
+              true,
+              `Secured successfully${mcName ? ` — ${mcName}` : ""}.`,
+              mcName,
+              primary ? `Primary: ${primary}` : undefined,
+            );
           } else {
             finish(false, data.detail || "Failed to secure account.");
           }
@@ -166,6 +184,7 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
       setSteps(["Starting secure flow…"]);
       setCurrentStep("Starting secure flow…");
       setEarlyCreds(null);
+      setSummary(null);
       const body = method.id === "recovery"
         ? {
             email,
@@ -489,9 +508,14 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
       </form>
 
       {(loading || steps.length > 0) && (
-        <div className="mt-5 rounded-xl border border-border bg-background/40 p-4">
-          <p className="text-sm font-medium">Progress</p>
-          <ol className="mt-3 space-y-2 text-sm">
+        <details
+          className="mt-5 rounded-xl border border-border bg-background/40 p-4"
+          open={loading || otpRequired || (!result && !summary)}
+        >
+          <summary className="cursor-pointer text-sm font-medium">
+            Progress ({steps.length} step{steps.length === 1 ? "" : "s"})
+          </summary>
+          <ol className="mt-3 max-h-64 space-y-2 overflow-y-auto pr-1 text-sm">
             {(steps.length ? steps : [currentStep || "Starting secure flow…"]).map((stepText, i, arr) => {
               const active = i === arr.length - 1 && (loading || otpRequired);
               return (
@@ -504,16 +528,42 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
               );
             })}
           </ol>
-        </div>
+        </details>
       )}
 
-      {earlyCreds && (
+      {earlyCreds && !summary && (
         <div className="mt-5 space-y-2 rounded-xl border border-[--accent]/40 bg-[--accent]/10 p-4">
           <p className="text-sm font-medium">Credentials ready — save these now (securing continues…)</p>
           <div className="space-y-1 break-all font-mono text-xs">
             <div><span className="text-muted-foreground">Security Email: </span>{earlyCreds.security_email || "—"}</div>
             <div><span className="text-muted-foreground">Password: </span>{earlyCreds.password || "—"}</div>
             <div><span className="text-muted-foreground">Recovery Code: </span>{earlyCreds.recovery_code || "—"}</div>
+          </div>
+        </div>
+      )}
+
+      {summary && (
+        <div className="mt-5 space-y-3 rounded-xl border border-[--accent]/40 bg-[--accent]/10 p-4">
+          <div>
+            <p className="text-sm font-medium">Secure complete — final account summary</p>
+            <p className="text-xs text-muted-foreground">Save these credentials; the account is ready.</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[
+              ["Primary Email", summary.primary_email],
+              ["Security Email", summary.security_email],
+              ["Password", summary.password],
+              ["Recovery Code", summary.recovery_code],
+              ["Minecraft", summary.mc_name ? `${summary.mc_name}${summary.mc_method ? ` (${summary.mc_method})` : ""}` : null],
+              ...(summary.auth_secret && !["Disabled", "Failed", "Unknown"].includes(summary.auth_secret)
+                ? [["Authenticator Secret", summary.auth_secret]]
+                : []),
+            ].map(([label, value]) => (
+              <div key={String(label)} className="rounded-lg border border-border/60 bg-background/40 px-3 py-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</div>
+                <div className="mt-0.5 break-all font-mono text-xs text-foreground">{value || "—"}</div>
+              </div>
+            ))}
           </div>
         </div>
       )}

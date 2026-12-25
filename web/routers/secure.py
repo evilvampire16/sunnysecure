@@ -14,6 +14,7 @@ from securing.auth.check_locked import check_locked
 from securing.auth.account_status import lock_reason_from_check_api
 from securing.utils.security.recovery import check_recovery_code_valid
 from securing.utils.proxy import validate_proxy_line
+from database.database import DBConnection
 import asyncio
 import re
 import time
@@ -123,6 +124,38 @@ def _flow_response(current_flow_id: str, state: dict) -> dict:
 
     mc = result.get("minecraft") if isinstance(result, dict) else None
     mc_name = mc.get("name") if isinstance(mc, dict) else None
+    summary = None
+    account_id = result.get("account_id") if isinstance(result, dict) else None
+    if account_id:
+        try:
+            with DBConnection() as db:
+                row = db.get_secured_account(account_id)
+            if row:
+                summary = {
+                    "account_id": account_id,
+                    "primary_email": row.get("ms_email"),
+                    "security_email": row.get("ms_security_email"),
+                    "password": row.get("ms_password"),
+                    "recovery_code": row.get("ms_recovery_code"),
+                    "auth_secret": row.get("ms_auth_secret"),
+                    "mc_name": row.get("mc_name") or mc_name,
+                    "mc_method": row.get("mc_method"),
+                    "mc_gamertag": row.get("mc_gamertag"),
+                }
+        except Exception:
+            summary = None
+    if summary is None:
+        early = state.get("credentials") or {}
+        summary = {
+            "primary_email": None,
+            "security_email": early.get("security_email"),
+            "password": early.get("password"),
+            "recovery_code": early.get("recovery_code"),
+            "auth_secret": None,
+            "mc_name": mc_name,
+            "mc_method": None,
+            "mc_gamertag": None,
+        }
     return {
         "status": "done",
         "ok": True,
@@ -130,6 +163,7 @@ def _flow_response(current_flow_id: str, state: dict) -> dict:
         "step": step,
         "steps": steps,
         "credentials": credentials,
+        "summary": summary,
     }
 
 
@@ -239,7 +273,15 @@ async def finish_existing_flow(body: FinishFlowRequest, user: str = Depends(requ
             state["error"] = f"{exc.__class__.__name__}: {exc}"
         finally:
             steps = state.setdefault("steps", [])
-            final = "Finished" if not state.get("error") else "Failed"
+            if state.get("error"):
+                final = "Failed"
+            else:
+                res = state.get("result")
+                mc_name = None
+                if isinstance(res, dict):
+                    mc = res.get("minecraft")
+                    mc_name = mc.get("name") if isinstance(mc, dict) else None
+                final = f"Finished — {mc_name}" if mc_name else "Finished"
             if not steps or steps[-1] != final:
                 steps.append(final)
 
@@ -315,7 +357,15 @@ async def secure_recovery_flow(body: RecoveryFlowRequest, user: str = Depends(re
         finally:
             if state.get("step"):
                 steps = state.setdefault("steps", [])
-                final = "Finished" if not state.get("error") else "Failed"
+                if state.get("error"):
+                    final = "Failed"
+                else:
+                    res = state.get("result")
+                    mc_name = None
+                    if isinstance(res, dict):
+                        mc = res.get("minecraft")
+                        mc_name = mc.get("name") if isinstance(mc, dict) else None
+                    final = f"Finished — {mc_name}" if mc_name else "Finished"
                 if not steps or steps[-1] != final:
                     steps.append(final)
 
