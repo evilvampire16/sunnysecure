@@ -21,7 +21,7 @@ async def remove_services(session: httpx.AsyncClient, on_progress=None):
             }
         )
     except Exception as exc:
-        _progress(f"App accesses: check failed ({exc.__class__.__name__})")
+        _progress(f"Privacy app access: check failed ({exc.__class__.__name__})")
         return {"found": 0, "removed": [], "failed": [], "error": str(exc)}
 
     client_ids = re.findall(
@@ -32,11 +32,11 @@ async def remove_services(session: httpx.AsyncClient, on_progress=None):
 
     if not client_ids:
         print("[+] - No Services Found")
-        _progress("App accesses: none found")
+        _progress("Privacy app access: none found")
         return {"found": 0, "removed": [], "failed": []}
 
     print("[~] - Removing Services")
-    _progress(f"App accesses: found {len(client_ids)} app(s) — removing…")
+    _progress(f"Privacy app access: found {len(client_ids)} app(s) — removing…")
     removed = []
     failed = []
 
@@ -54,7 +54,7 @@ async def remove_services(session: httpx.AsyncClient, on_progress=None):
             canary_m = re.search(r'canary"[^>]*value="([^"]+)"', response.text or "")
             if not action_m or not canary_m:
                 failed.append(ID)
-                _progress(f"App access {ID}: failed to parse removal form")
+                _progress(f"Privacy app access {ID}: failed to parse removal form")
                 continue
             postURL = action_m.group(1)
             canary = urllib.parse.quote(canary_m.group(1), safe="")
@@ -70,15 +70,15 @@ async def remove_services(session: httpx.AsyncClient, on_progress=None):
             if post_resp.status_code < 400:
                 removed.append(ID)
                 print(f"[~] - Removed {ID}")
-                _progress(f"App access {ID}: removed")
+                _progress(f"Privacy app access {ID}: removed")
             else:
                 failed.append(ID)
-                _progress(f"App access {ID}: failed (HTTP {post_resp.status_code})")
+                _progress(f"Privacy app access {ID}: failed (HTTP {post_resp.status_code})")
         except Exception as exc:
             failed.append(ID)
-            _progress(f"App access {ID}: failed ({exc.__class__.__name__})")
+            _progress(f"Privacy app access {ID}: failed ({exc.__class__.__name__})")
 
-    summary = f"App accesses: removed {len(removed)} of {len(client_ids)}"
+    summary = f"Privacy app access: removed {len(removed)} of {len(client_ids)}"
     if failed:
         summary += f" ({len(failed)} failed)"
     _progress(summary)

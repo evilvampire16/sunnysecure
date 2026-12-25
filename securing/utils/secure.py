@@ -27,6 +27,12 @@ from securing.utils.cookies.get_t import get_t
 from securing.utils.cookies.safe_cookies import iter_cookies
 
 from securing.utils.security.logout_all import logout_all
+from securing.utils.security.extra_cleanup import (
+    remove_store_content_devices,
+    remove_payment_cards,
+    update_billing_address_emails,
+    update_xbox_contact_preferences,
+)
 
 from minecraft.get_profile import get_profile
 from minecraft.get_ssid import get_ssid
@@ -807,6 +813,21 @@ async def secure(
             print(f"[!] - remove_devices skipped ({exc.__class__.__name__})")
             _progress(f"Devices: unlink failed ({exc.__class__.__name__})")
 
+        # Microsoft Store content-device list (/devices/content)
+        try:
+            _progress("Removing Microsoft Store content devices…")
+            content_result = await remove_store_content_devices(
+                session,
+                verification_tokens.get("devices"),
+                on_progress=on_progress,
+            )
+            account_info["microsoft"]["store_content_devices_unlinked"] = (
+                (content_result or {}).get("removed") or []
+            )
+        except Exception as exc:
+            log.warning("remove_store_content_devices soft-fail: %s", exc)
+            _progress(f"Store content devices: failed ({exc.__class__.__name__})")
+
         # Seed login email before alias replace (updated only if MakePrimary wins)
         if main_email:
             account_info["microsoft"]["email"] = main_email
@@ -986,6 +1007,55 @@ async def secure(
                     _progress(f"Primary alias change failed — kept {kept}")
         else:
             account_info["microsoft"]["primary_alias_replaced"] = None
+
+        current_primary_email = str(
+            (account_info.get("microsoft") or {}).get("email") or main_email or ""
+        ).strip()
+
+        # Payment cards
+        try:
+            _progress("Removing payment cards…")
+            card_result = await remove_payment_cards(
+                session,
+                account_info["microsoft"].get("cards") or [],
+                on_progress=on_progress,
+            )
+            account_info["microsoft"]["cards_removed"] = (
+                (card_result or {}).get("removed") or []
+            )
+        except Exception as exc:
+            log.warning("remove_payment_cards soft-fail: %s", exc)
+            _progress(f"Payment cards: removal failed ({exc.__class__.__name__})")
+
+        # Billing address book email -> new primary
+        try:
+            _progress("Updating billing address book email…")
+            addr_result = await update_billing_address_emails(
+                session,
+                current_primary_email,
+                on_progress=on_progress,
+            )
+            account_info["microsoft"]["billing_addresses_updated"] = (
+                (addr_result or {}).get("updated") or []
+            )
+        except Exception as exc:
+            log.warning("update_billing_address_emails soft-fail: %s", exc)
+            _progress(f"Billing addresses: update failed ({exc.__class__.__name__})")
+
+        # Xbox contact preferences marketing email -> new primary
+        try:
+            _progress("Updating Xbox contact preferences email…")
+            xbox_result = await update_xbox_contact_preferences(
+                session,
+                current_primary_email,
+                on_progress=on_progress,
+            )
+            account_info["microsoft"]["xbox_contact_email_updated"] = bool(
+                (xbox_result or {}).get("updated")
+            )
+        except Exception as exc:
+            log.warning("update_xbox_contact_preferences soft-fail: %s", exc)
+            _progress(f"Xbox contact preferences: update failed ({exc.__class__.__name__})")
 
         # RecoverUser needs a usable recovery code — NOT security_parameters/t0.
         # When i5600 blocks proofs Manage we soft-skip (security_parameters=None)

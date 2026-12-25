@@ -52,6 +52,12 @@ async def _via_msadelegate(session: httpx.AsyncClient) -> dict | None:
                 continue
             instruments.append(
                 {
+                    "id": (
+                        card.get("id")
+                        or card.get("paymentInstrumentId")
+                        or card.get("instrumentId")
+                        or card.get("resourceId")
+                    ),
                     "paymentMethodType": name,
                     "lastFourDigits": (
                         display.get("lastFourDigits")
