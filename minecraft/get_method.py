@@ -27,8 +27,13 @@ LICENSE_URL = "https://api.minecraftservices.com/entitlements/license"
 MCSTORE_URL = "https://api.minecraftservices.com/entitlements/mcstore"
 
 # game_minecraft.source values seen in the wild
-PURCHASE_SOURCES = frozenset({"PURCHASE", "MC_PURCHASE", "PURCHASED"})
+PURCHASE_SOURCES = frozenset({
+    "PURCHASE", "MC_PURCHASE", "PURCHASED",
+    # Store grants that are still permanent ownership
+    "GIFT", "MS_STORE", "STORE", "REDEEM", "REDEEMED", "CODE",
+})
 GAMEPASS_SOURCES = frozenset({"GAMEPASS", "GAME_PASS", "XBOX_GAME_PASS"})
+FAMILY_SOURCES = frozenset({"FAMILY", "FAMILY_SHARE", "SHARED", "MICROSOFT_FAMILY"})
 
 TARGET_NAMES = ("game_minecraft", "product_minecraft")
 
@@ -43,6 +48,8 @@ def _norm_source(raw: Any) -> str | None:
         return "PURCHASE"
     if s in GAMEPASS_SOURCES or "GAMEPASS" in s or s == "GP":
         return "GAMEPASS"
+    if s in FAMILY_SOURCES or "FAMILY" in s:
+        return "FAMILY"
     return s
 
 
@@ -78,13 +85,15 @@ def classify_entitlement_items(items: list[dict]) -> dict[str, Any]:
             label = f"{name} [{src or '?'}]"
             raw_summary.append(label)
         key = name.lower()
-        if key in by_name and src in ("PURCHASE", "GAMEPASS"):
+        if key in by_name and src in ("PURCHASE", "GAMEPASS", "FAMILY"):
             by_name[key].append(src)
 
     def pick(name: str) -> str | None:
         sources = by_name.get(name) or []
         if "PURCHASE" in sources:
             return "PURCHASE"
+        if "FAMILY" in sources:
+            return "FAMILY"
         if "GAMEPASS" in sources:
             return "GAMEPASS"
         return None
@@ -96,6 +105,8 @@ def classify_entitlement_items(items: list[dict]) -> dict[str, Any]:
     method: str | None = None
     if chosen == "PURCHASE":
         method = "Purchased"
+    elif chosen == "FAMILY":
+        method = "Family"
     elif chosen == "GAMEPASS":
         method = "Gamepass"
 

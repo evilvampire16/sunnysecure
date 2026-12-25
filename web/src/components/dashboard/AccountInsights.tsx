@@ -103,6 +103,22 @@ function nameChangeStatus(raw: unknown): string {
   return text;
 }
 
+function CapeThumb({ url, alias }: { url?: string; alias: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!url || failed) {
+    return <Shirt className="h-4 w-4 text-muted-foreground" />;
+  }
+  return (
+    <img
+      src={url}
+      alt={alias}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="h-full w-full object-contain"
+    />
+  );
+}
+
 export function SkinHead({ profile, name, className }: { profile?: AnyRecord | null; name?: string; className?: string }) {
   const skinUrl = profile?.skin_url ? String(profile.skin_url) : "";
   if (!skinUrl) {
@@ -223,11 +239,7 @@ export function AccountSummaryPanel({ detail, mcProfile }: { detail: AnyRecord; 
           {capes.map((cape, idx) => (
             <div key={`${cape.alias}-${idx}`} className="flex items-center gap-2 rounded-lg border border-border bg-background/40 px-2.5 py-2">
               <div className="grid h-10 w-8 place-items-center overflow-hidden rounded border border-border/60 bg-background/60">
-                {cape.url ? (
-                  <img src={cape.url} alt={cape.alias} className="h-full w-full object-contain" />
-                ) : (
-                  <Shirt className="h-4 w-4 text-muted-foreground" />
-                )}
+                <CapeThumb url={cape.url} alias={cape.alias} />
               </div>
               <div>
                 <div className="text-xs font-medium text-foreground">{cape.alias}</div>
