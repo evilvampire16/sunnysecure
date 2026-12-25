@@ -167,6 +167,8 @@ input.custom-range::-moz-range-thumb {
 
 .db-acct-skin {
   height: 165px;
+  width: 165px;
+  flex-shrink: 0;
   filter: drop-shadow(0 6px 18px rgba(0,0,0,0.35));
   transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
   user-select: none;

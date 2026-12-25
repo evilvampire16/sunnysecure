@@ -275,6 +275,7 @@ export function PurchasesPanel({ detail }: { detail: AnyRecord }) {
     [rows],
   );
   const [catalog, setCatalog] = useState<Record<string, AnyRecord>>({});
+  const hasSyncedOrders = parseJsonList(detail.ms_orders).length > 0;
 
   useEffect(() => {
     if (!productIds.length) {
@@ -308,6 +309,11 @@ export function PurchasesPanel({ detail }: { detail: AnyRecord }) {
         </p>
       ) : (
         <div className="space-y-2">
+          {!hasSyncedOrders && (
+            <p className="rounded-lg border border-border bg-background/40 px-3 py-2 text-xs text-muted-foreground">
+              Showing stored subscription records only. Run <strong>Secure → Finish Existing Secure</strong> once to sync the full Microsoft order history (all renewals, one-time purchases, and prices).
+            </p>
+          )}
           <div className="hidden gap-3 px-3 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground sm:grid sm:grid-cols-[48px_minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
             <span />
             <span>Name</span>
