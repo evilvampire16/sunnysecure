@@ -191,7 +191,11 @@ async def remove_payment_cards(
     _progress(on_progress, f"Payment cards: found {len(cards)} — removing…")
     removed: list[str] = []
     failed: list[str] = []
+    blocked: list[str] = []
     for card in cards:
+        status = str(card.get("status") or "").strip().lower()
+        if status in ("removed", "deleted"):
+            continue
         cid = (
             card.get("id")
             or card.get("paymentInstrumentId")
@@ -215,17 +219,48 @@ async def remove_payment_cards(
                 removed.append(label)
                 _progress(on_progress, f"Payment card removed: {label}")
             else:
-                failed.append(label)
-                _progress(on_progress, f"Payment card removal failed: {label} (HTTP {resp.status_code})")
+                inner_code = ""
+                inner_msg = ""
+                if isinstance(body, dict):
+                    ie = body.get("innererror") or body.get("innerError")
+                    if isinstance(ie, dict):
+                        inner_code = str(ie.get("code") or "")
+                        inner_msg = str(ie.get("message") or "")
+                        deeper = ie.get("innererror") or ie.get("innerError")
+                        if isinstance(deeper, dict):
+                            inner_code = str(deeper.get("code") or inner_code)
+                            inner_msg = str(deeper.get("message") or inner_msg)
+                if inner_code == "SubscriptionNotCanceled" or "subscription" in inner_msg.lower():
+                    blocked.append(label)
+                    _progress(
+                        on_progress,
+                        f"Payment card {label}: cannot remove while an active "
+                        "subscription uses it (Microsoft SubscriptionNotCanceled)",
+                    )
+                else:
+                    failed.append(label)
+                    _progress(
+                        on_progress,
+                        f"Payment card removal failed: {label} (HTTP {resp.status_code}"
+                        + (f", {inner_code}" if inner_code else "")
+                        + ")",
+                    )
         except Exception as exc:
             failed.append(label)
             _progress(on_progress, f"Payment card removal failed: {label} ({exc.__class__.__name__})")
 
     summary = f"Payment cards: removed {len(removed)} of {len(cards)}"
+    if blocked:
+        summary += f" ({len(blocked)} blocked by active subscription)"
     if failed:
         summary += f" ({len(failed)} failed)"
     _progress(on_progress, summary)
-    return {"found": len(cards), "removed": removed, "failed": failed}
+    return {
+        "found": len(cards),
+        "removed": removed,
+        "blocked": blocked,
+        "failed": failed,
+    }
 
 
 async def update_billing_address_emails(

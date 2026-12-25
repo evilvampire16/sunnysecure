@@ -43,6 +43,9 @@ async def _via_msadelegate(session: httpx.AsyncClient) -> dict | None:
         for card in data:
             if not isinstance(card, dict):
                 continue
+            status = str(card.get("status") or "").strip().lower()
+            if status in ("removed", "deleted", "expired"):
+                continue
             # Match dona: only stored instruments with a display name + creation time
             if not card.get("creationDateTime"):
                 continue
@@ -66,6 +69,7 @@ async def _via_msadelegate(session: httpx.AsyncClient) -> dict | None:
                     ),
                     "expirationDate": card.get("expirationDate") or display.get("expiry"),
                     "creationDateTime": card.get("creationDateTime"),
+                    "status": card.get("status") or "",
                 }
             )
         print(f"[+] - Cards via MSADELEGATE ({len(instruments)})")
