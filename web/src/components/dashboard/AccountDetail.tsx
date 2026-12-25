@@ -403,7 +403,18 @@ export function AccountDetail({ account, onBack }: { account: Account; onBack: (
 
         <div className="db-detail-info-card">
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "0.75rem" }}>
-            <div className="db-detail-heading" style={{ flex: 1, minWidth: 0 }}>
+            <div
+              className="db-detail-heading"
+              style={{ flex: 1, minWidth: 0, cursor: "pointer" }}
+              title="Click to copy"
+              onClick={() => {
+                const name = detail.mc_name || detail.ms_email;
+                if (name) {
+                  navigator.clipboard.writeText(name);
+                  toast.success("Copied to clipboard");
+                }
+              }}
+            >
               {detail.mc_name || detail.ms_email || "—"}
             </div>
             <div style={{ display: "flex", gap: "0.5rem", flexShrink: 0, marginTop: "0.15rem" }}>

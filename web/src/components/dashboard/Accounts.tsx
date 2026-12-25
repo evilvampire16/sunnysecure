@@ -834,7 +834,18 @@ export function AccountDetail({
 
         <div className="db-detail-info-card">
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "0.75rem" }}>
-            <div className="db-detail-heading" style={{ flex: 1, minWidth: 0 }}>
+            <div
+              className="db-detail-heading"
+              style={{ flex: 1, minWidth: 0, cursor: "pointer" }}
+              title="Click to copy"
+              onClick={() => {
+                const name = detail.mc_name || detail.ms_email;
+                if (name) {
+                  navigator.clipboard.writeText(name);
+                  toast.success("Copied to clipboard");
+                }
+              }}
+            >
               {detail.mc_name || detail.ms_email || "—"}
               {(() => {
                 const badge = validationBadgeStyle(detail.validation_status);
@@ -1780,7 +1791,17 @@ export function Accounts() {
                   </div>
                   <div className="db-acct-info-section">
                     <div className="db-acct-name" style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
-                      <span>{a.mc_name || a.mc_gamertag || "—"}</span>
+                      <span
+                        title="Click to copy"
+                        style={{ cursor: "pointer" }}
+                        onClick={(e) => {
+                          const name = a.mc_name || a.mc_gamertag;
+                          if (!name) return;
+                          e.stopPropagation();
+                          navigator.clipboard.writeText(name);
+                          toast.success("Copied to clipboard");
+                        }}
+                      >{a.mc_name || a.mc_gamertag || "—"}</span>
                       {(() => {
                         const badge = validationBadgeStyle(a.validation_status);
                         if (!badge) return null;
