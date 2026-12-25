@@ -975,6 +975,7 @@ async def change_primary_alias(
                     or (before[0] if before else None)
                 ),
                 password=password,
+                totp_secret=totp_secret,
             )
 
         if not canary:

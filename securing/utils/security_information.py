@@ -630,10 +630,14 @@ async def _finish_i5600_leave(
                 kmsi = await session.post(
                     url=url_post,
                     headers={"Content-Type": "application/x-www-form-urlencoded"},
-                    data=(
-                        f"PPFT={sft}&canary=&LoginOptions=3&type=28"
-                        "&hpgrequestid=&ctx="
-                    ),
+                    data={
+                        "PPFT": sft,
+                        "canary": "",
+                        "LoginOptions": "3",
+                        "type": "28",
+                        "hpgrequestid": "",
+                        "ctx": "",
+                    },
                     follow_redirects=True,
                 )
             except Exception:
@@ -769,7 +773,7 @@ async def _complete_i5600_email_otc(
             totp_proof_data = None
         if totp_proof_data:
             try:
-                from shared.gen_totp import totp as _gen_totp
+                from shared.gen_totp import fresh_totp as _gen_totp
 
                 totp_code = await _gen_totp(totp_secret)
             except Exception:
@@ -779,18 +783,18 @@ async def _complete_i5600_email_otc(
                 for otc_type in ("19", "27"):
                     payload = {
                         "login": login,
-                        "loginfmt": login,
-                        "otc": totp_code,
-                        "SentProofIDE": totp_proof_data,
                         "PPFT": sft,
-                        "type": otc_type,
-                        "GeneralVerify": "false",
-                        "AddTD": "true",
-                        "canary": "",
+                        "SentProofIDE": totp_proof_data,
+                        "otc": totp_code,
                         "sacxt": "1",
-                        "hpgrequestid": "",
-                        "hideSmsInMfaProofs": "false",
-                        "infoPageShown": "0",
+                        "saav": "0",
+                        "GeneralVerify": "false",
+                        "type": otc_type,
+                        "purpose": "eOTT_OneTimePassword",
+                        "i18": (
+                            "__DefaultSAStrings|1,__DefaultSA_Core|1,"
+                            "__DefaultSA_Wizard|1"
+                        ),
                     }
                     try:
                         resp_totp = await session.post(
@@ -996,17 +1000,18 @@ async def _complete_i5600_email_otc(
     for otc_type in ("19", "27"):
         payload = {
             "login": login,
-            "loginfmt": login,
             "otc": code,
             "SentProofIDE": sent_proof,
             "PPFT": sft,
             "type": otc_type,
             "GeneralVerify": "false",
-            "AddTD": "true",
-            "canary": "",
             "sacxt": "1",
-            "hpgrequestid": "",
-            "hideSmsInMfaProofs": "false",
+            "saav": "0",
+            "purpose": "eOTT_OneTimePassword",
+            "i18": (
+                "__DefaultSAStrings|1,__DefaultSA_Core|1,"
+                "__DefaultSA_Wizard|1"
+            ),
             "infoPageShown": "1",
             "ProofConfirmation": security_email,
         }

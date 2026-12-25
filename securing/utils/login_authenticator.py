@@ -294,6 +294,12 @@ async def login_authenticator(session: httpx.AsyncClient, email: str, data: dict
     tcode = await totp(secret)
     if not tcode:
         return "Invalid authenticator secret (could not generate TOTP)."
+    try:
+        from shared.gen_totp import mark_totp_used
+
+        mark_totp_used(secret, tcode)
+    except Exception:
+        pass
 
     print(f"totp: {tcode}")
     if not sft or not url_post:
@@ -307,17 +313,18 @@ async def login_authenticator(session: httpx.AsyncClient, email: str, data: dict
         },
         data={
             "otc": tcode,
-            "AddTD": "true",
             "SentProofIDE": proof_data,
             "GeneralVerify": "false",
             "PPFT": sft,
-            "canary": "",
             "sacxt": "1",
-            "hpgrequestid": "",
-            "hideSmsInMfaProofs": "false",
+            "saav": "0",
             "type": "19",
+            "purpose": "eOTT_OneTimePassword",
+            "i18": (
+                "__DefaultSAStrings|1,__DefaultSA_Core|1,"
+                "__DefaultSA_Wizard|1"
+            ),
             "login": email,
-            "infoPageShown": "0",
         },
         follow_redirects=True,
     )
