@@ -268,7 +268,17 @@ async def account_minecraft_profile(account_id: str, user: str = Depends(require
     uuid = (row.get("mc_uuid") or "").strip()
     ssid = (row.get("mc_ssid") or "").strip()
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    from securing.utils.proxy import build_proxy_url
+
+    proxy_url = None
+    try:
+        proxy_url = build_proxy_url(email=row.get("ms_email"))
+    except Exception as exc:
+        log.warning("MC profile proxy resolve failed for %s: %s", account_id, exc.__class__.__name__)
+    client_kwargs: dict = {"timeout": 15.0}
+    if proxy_url:
+        client_kwargs["proxy"] = proxy_url
+    async with httpx.AsyncClient(**client_kwargs) as client:
         if ssid and ssid != "false":
             try:
                 resp = await client.get(

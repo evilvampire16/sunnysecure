@@ -128,7 +128,7 @@ class MyModalOne(ui.Modal):
             ),
         )
 
-        self.session = get_session()
+        self.session = get_session(email=email)
 
         try:
             email_info = await send_auth(self.session, email)

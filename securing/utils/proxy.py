@@ -9,12 +9,16 @@ Supports:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
+import os
 import random
 import re
 import secrets
 import string
+import tempfile
+import threading
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TypeVar
@@ -25,6 +29,7 @@ import httpx
 log = logging.getLogger(__name__)
 
 _CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "config.json"
+_ASSIGN_LOCK = threading.Lock()
 # niceproxy: ssid-XXXX ; vaultproxies: -s-XXXX-ttl-N (avoid matching -sst-)
 _SSID_RE = re.compile(r"(ssid-)([A-Za-z0-9]+)", re.I)
 _VAULT_S_RE = re.compile(r"(?<![A-Za-z0-9])(s-)([A-Za-z0-9]+)(?=-ttl-)", re.I)
@@ -245,6 +250,101 @@ def get_assigned_proxy(email: str | None) -> str | None:
     return None
 
 
+def _proxy_lines_from_cfg(cfg: dict) -> list[str]:
+    lines = cfg.get("proxies") or []
+    if isinstance(lines, str):
+        lines = [lines]
+    return [str(x).strip() for x in lines if _parse_line(str(x).strip())]
+
+
+def _write_full_config(root: dict) -> None:
+    data = json.dumps(root, indent=2)
+    fd, tmp_path = tempfile.mkstemp(dir=str(_CONFIG_PATH.parent), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(data)
+        os.replace(tmp_path, _CONFIG_PATH)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except Exception:
+            pass
+        raise
+
+
+def ensure_account_proxy(
+    email: str | None,
+    *,
+    proxy_line: str | None = None,
+    label: str | None = None,
+) -> str | None:
+    """Return the stable proxy line for an account, assigning one if needed."""
+    explicit = (proxy_line or "").strip()
+    if explicit and _parse_line(explicit):
+        return explicit
+    if not email or "@" not in email:
+        return None
+    key = email.strip().lower()
+
+    with _ASSIGN_LOCK:
+        try:
+            root = json.loads(_CONFIG_PATH.read_text())
+        except Exception:
+            log.exception("ensure_account_proxy: failed reading config")
+            return None
+        proxy = root.get("proxy")
+        if not isinstance(proxy, dict):
+            proxy = {}
+            root["proxy"] = proxy
+        assignments = proxy.get("assignments")
+        if not isinstance(assignments, dict):
+            assignments = {}
+            proxy["assignments"] = assignments
+
+        existing = assignments.get(key)
+        if existing and _parse_line(str(existing)):
+            return str(existing).strip()
+
+        lines = _proxy_lines_from_cfg(proxy)
+        if not lines:
+            return None
+
+        labels = proxy.get("labels") if isinstance(proxy.get("labels"), dict) else {}
+        chosen = None
+        if label:
+            target = label.strip().lower()
+            for line in lines:
+                if str(labels.get(line) or "").strip().lower() == target:
+                    chosen = line
+                    break
+        if chosen is None:
+            local = key.split("@", 1)[0]
+            for line in lines:
+                lab = str(labels.get(line) or "").strip().lower()
+                if lab and (lab == key or lab == local or lab in key):
+                    chosen = line
+                    break
+        if chosen is None:
+            usage = {line: 0 for line in lines}
+            for val in assignments.values():
+                v = str(val).strip()
+                if v in usage:
+                    usage[v] += 1
+            min_use = min(usage.values())
+            candidates = [line for line in lines if usage[line] == min_use]
+            digest = hashlib.sha256(key.encode("utf-8")).digest()
+            chosen = candidates[digest[0] % len(candidates)]
+
+        assignments[key] = chosen
+        try:
+            _write_full_config(root)
+            print(f"[~] - Assigned proxy to {key}: {chosen.split(':', 1)[0]}")
+            log.info("assigned proxy to %s", key)
+        except Exception:
+            log.exception("ensure_account_proxy: failed saving assignment")
+        return chosen
+
+
 def _build_proxy_url_from_line(line: str, cfg: dict) -> str | None:
     base = _parse_line(line)
     if not base:
@@ -297,6 +397,8 @@ def build_proxy_url(
     chosen = (proxy_line or "").strip()
     if not chosen and email:
         chosen = get_assigned_proxy(email) or ""
+        if not chosen:
+            chosen = ensure_account_proxy(email) or ""
 
     if chosen:
         url = _build_proxy_url_from_line(chosen, cfg)
@@ -304,20 +406,13 @@ def build_proxy_url(
             log.warning("Invalid explicit/assigned proxy line: %s", chosen[:60])
         return url
 
-    if not cfg.get("enabled", False):
-        return None
-
-    lines = cfg.get("proxies") or []
-    if isinstance(lines, str):
-        lines = [lines]
-    parsed = [p for p in (_parse_line(x) for x in lines) if p]
-    if not parsed:
-        log.warning("proxy.enabled but no valid proxies configured")
-        return None
-
-    base = random.choice(parsed)
-    line = f"{base['host']}:{base['port']}:{base['username']}:{base['password']}"
-    return _build_proxy_url_from_line(line, cfg)
+    lines = _proxy_lines_from_cfg(cfg)
+    if lines:
+        chosen = random.choice(lines)
+        url = _build_proxy_url_from_line(chosen, cfg)
+        if url:
+            return url
+    return None
 
 
 def session_proxy_url(session: httpx.AsyncClient | None) -> str | None:

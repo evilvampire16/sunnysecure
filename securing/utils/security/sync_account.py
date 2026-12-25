@@ -113,8 +113,9 @@ async def sync_existing_account(
     if ssid and ssid != "false":
         try:
             from minecraft.get_profile import get_profile
+            from securing.utils.proxy import microsoft_proxy_url
 
-            prof = await get_profile(ssid)
+            prof = await get_profile(ssid, proxy_url=microsoft_proxy_url(session))
             if isinstance(prof, dict) and prof.get("uuid"):
                 mc_uuid = str(prof["uuid"])
         except Exception as exc:

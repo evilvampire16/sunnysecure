@@ -5,8 +5,11 @@ import httpx
 from minecraft.retry import TransientMCError, with_retries
 
 
-async def _get_username_info_once(ssid: str):
-    async with httpx.AsyncClient(timeout=30.0) as session:
+async def _get_username_info_once(ssid: str, proxy_url: str | None = None):
+    kwargs = {"timeout": 30.0}
+    if proxy_url:
+        kwargs["proxy"] = proxy_url
+    async with httpx.AsyncClient(**kwargs) as session:
         response = await session.get(
             url="https://api.minecraftservices.com/minecraft/profile/namechange",
             headers={"Authorization": f"Bearer {ssid}"},
@@ -34,10 +37,10 @@ async def _get_username_info_once(ssid: str):
         return (finalDate - todayDate).days
 
 
-async def get_username_info(ssid: str):
+async def get_username_info(ssid: str, proxy_url: str | None = None):
     return await with_retries(
         "get_username_info",
-        lambda: _get_username_info_once(ssid),
+        lambda: _get_username_info_once(ssid, proxy_url),
         attempts=3,
         base_delay=1.5,
         retry_on_none=False,

@@ -123,7 +123,7 @@ async def fetch_credential_type(email: str) -> dict | None:
     try:
         if get_session is None or livedata is None:
             raise RuntimeError("session helpers unavailable")
-        session = get_session()
+        session = get_session(email=email)
         live = await livedata(session)
         flow = live.get("ppft") or live.get("sFT") or ""
         resp = await session.post(

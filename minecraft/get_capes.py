@@ -3,8 +3,11 @@ import httpx
 from minecraft.retry import TransientMCError, with_retries
 
 
-async def _get_capes_once(ssid: str) -> list:
-    async with httpx.AsyncClient(timeout=30.0) as session:
+async def _get_capes_once(ssid: str, proxy_url: str | None = None) -> list:
+    kwargs = {"timeout": 30.0}
+    if proxy_url:
+        kwargs["proxy"] = proxy_url
+    async with httpx.AsyncClient(**kwargs) as session:
         response = await session.get(
             url="https://api.minecraftservices.com/minecraft/profile",
             headers={"Authorization": f"Bearer {ssid}"},
@@ -27,10 +30,10 @@ async def _get_capes_once(ssid: str) -> list:
         return capes if isinstance(capes, list) else []
 
 
-async def get_capes(ssid: str) -> list:
+async def get_capes(ssid: str, proxy_url: str | None = None) -> list:
     result = await with_retries(
         "get_capes",
-        lambda: _get_capes_once(ssid),
+        lambda: _get_capes_once(ssid, proxy_url),
         attempts=3,
         base_delay=1.5,
         retry_on_none=False,

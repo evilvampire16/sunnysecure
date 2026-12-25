@@ -36,7 +36,7 @@ def _login_email(ms: dict) -> str:
 
 async def _fresh_verify(email: str, password: str, *, settle_delay: float) -> str:
     """Verify on a clean login.live.com session (not the authenticated jar)."""
-    probe = get_session()
+    probe = get_session(email=email)
     try:
         return await verify_password_works(
             probe, email, password, settle_delay=settle_delay

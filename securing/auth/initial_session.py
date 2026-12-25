@@ -1,6 +1,6 @@
-from fake_useragent import UserAgent
 import httpx
 
+from securing.utils.fingerprint import fingerprint_headers
 from securing.utils.cookies.safe_cookies import dedupe_cookies
 from securing.utils.proxy import build_proxy_url
 
@@ -20,18 +20,27 @@ def get_session(
         dedupe_cookies(client)
 
     proxy_url = build_proxy_url(email=email, proxy_line=proxy_line)
+    if email and not proxy_url:
+        raise RuntimeError(
+            "No proxy configured for account session — refusing to use the VPS IP"
+        )
     kwargs: dict = {}
     if proxy_url:
         # httpx 0.28+ uses `proxy=`; older used `proxies=`
         kwargs["proxy"] = proxy_url
 
+    fp_headers = fingerprint_headers(email)
+    if user_agent:
+        fp_headers["User-Agent"] = user_agent
+    fp_headers["Accept"] = (
+        "text/html,application/xhtml+xml,application/xml;q=0.9,"
+        "image/avif,image/webp,*/*;q=0.8"
+    )
+
     # Never use timeout=None — polish/SSO GETs can hang forever with no logs.
     # trust_env=False: ignore HTTP(S)_PROXY so we never silently go direct / env-proxy.
     client = httpx.AsyncClient(
-        headers={
-            "User-Agent": user_agent or UserAgent().random,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        },
+        headers=fp_headers,
         timeout=httpx.Timeout(45.0, connect=20.0),
         cookies=cookies if cookies is not None else httpx.Cookies(),
         event_hooks={"response": [_dedupe_hook]},

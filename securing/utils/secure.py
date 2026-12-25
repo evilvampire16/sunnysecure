@@ -197,9 +197,12 @@ async def _check_minecraft(session: httpx.AsyncClient, account_info: dict) -> st
 
     print("[+] - Got SSID (Minecraft access token)")
     account_info["minecraft"]["SSID"] = ssid
+    from securing.utils.proxy import microsoft_proxy_url
+
+    mc_proxy_url = microsoft_proxy_url(session)
 
     # Ownership type from game_minecraft entitlement source (PURCHASE vs GAMEPASS)
-    entitlements = await get_method_details(ssid)
+    entitlements = await get_method_details(ssid, proxy_url=mc_proxy_url)
     method = entitlements.get("method")
     account_info["minecraft"]["entitlements"] = entitlements.get("items_summary") or []
     account_info["minecraft"]["entitlement_source"] = entitlements.get(
@@ -223,7 +226,7 @@ async def _check_minecraft(session: httpx.AsyncClient, account_info: dict) -> st
             print("[!] - Entitlements inconclusive — leaving method unset")
 
     try:
-        capes = await get_capes(ssid)
+        capes = await get_capes(ssid, proxy_url=mc_proxy_url)
     except Exception:
         capes = []
     if capes:
@@ -234,7 +237,7 @@ async def _check_minecraft(session: httpx.AsyncClient, account_info: dict) -> st
     else:
         account_info["minecraft"]["capes"] = "No capes"
 
-    profile = await get_profile(ssid)
+    profile = await get_profile(ssid, proxy_url=mc_proxy_url)
     if profile and profile.get("name"):
         print("[+] - Got profile (Has Minecraft Java)")
         account_info["minecraft"]["name"] = profile["name"]
@@ -242,7 +245,7 @@ async def _check_minecraft(session: httpx.AsyncClient, account_info: dict) -> st
             account_info["minecraft"]["uuid"] = profile["uuid"]
 
         try:
-            usernameInfo = await get_username_info(ssid)
+            usernameInfo = await get_username_info(ssid, proxy_url=mc_proxy_url)
         except Exception:
             usernameInfo = False
         if not usernameInfo:

@@ -8,12 +8,14 @@ async def check_locked(email: str, *, proxy_line: str | None = None) -> dict | N
     
     # Times out sometimes...
     try:
+        from securing.utils.fingerprint import fingerprint_headers
         from securing.utils.proxy import build_proxy_url
 
         proxy_url = build_proxy_url(email=email, proxy_line=proxy_line)
-        client_kwargs: dict = {"timeout": None}
-        if proxy_url:
-            client_kwargs["proxy"] = proxy_url
+        if not proxy_url:
+            log.warning("check_locked: no proxy available for %s — skipping to avoid VPS IP", email)
+            return None
+        client_kwargs: dict = {"timeout": None, "proxy": proxy_url}
 
         async with httpx.AsyncClient(**client_kwargs) as session:
 
@@ -22,7 +24,7 @@ async def check_locked(email: str, *, proxy_line: str | None = None) -> dict | N
                 headers = {
                     "Accept": "*/*",
                     "Accept-Encoding": "gzip, deflate",
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0",
+                    **fingerprint_headers(email),
                     "Host": "support.microsoft.com",
                     "Content-Type": "application/json"
                 },

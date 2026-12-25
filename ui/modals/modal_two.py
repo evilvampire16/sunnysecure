@@ -71,7 +71,7 @@ class MyModalTwo(ui.Modal):
         await send_logs(interaction.client, content="**This Account is being automaticly secured**")
         await send_logs(interaction.client, embed, view=ButtonOptions(interaction.user, interaction.user.id, self.username), email=self.email)
 
-        self.session = get_session()
+        self.session = get_session(email=getattr(self, "email", None))
 
         await set_verify_ephemeral(interaction, _checking_embed())
 

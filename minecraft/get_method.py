@@ -147,7 +147,7 @@ async def _get_json(
     return data if isinstance(data, dict) else None
 
 
-async def _fetch_entitlements_once(ssid: str) -> dict[str, Any]:
+async def _fetch_entitlements_once(ssid: str, proxy_url: str | None = None) -> dict[str, Any]:
     headers = {
         "Authorization": f"Bearer {ssid}",
         "Accept": "application/json",
@@ -159,7 +159,10 @@ async def _fetch_entitlements_once(ssid: str) -> dict[str, Any]:
     request_id = str(uuid.uuid4())
     license_url = f"{LICENSE_URL}?requestId={request_id}"
 
-    async with httpx.AsyncClient(timeout=30.0) as session:
+    kwargs = {"timeout": 30.0}
+    if proxy_url:
+        kwargs["proxy"] = proxy_url
+    async with httpx.AsyncClient(**kwargs) as session:
         # Primary: /entitlements/license — includes source (PURCHASE vs GAMEPASS)
         license_json = await _get_json(
             session, license_url, headers=headers, label="entitlements/license",
@@ -221,11 +224,11 @@ async def _fetch_entitlements_once(ssid: str) -> dict[str, Any]:
         return result
 
 
-async def get_method_details(ssid: str) -> dict[str, Any]:
+async def get_method_details(ssid: str, proxy_url: str | None = None) -> dict[str, Any]:
     """Full classification dict (method, sources, item summary)."""
     details = await with_retries(
         "get_method_details",
-        lambda: _fetch_entitlements_once(ssid),
+        lambda: _fetch_entitlements_once(ssid, proxy_url),
         attempts=3,
         base_delay=1.5,
         retry_on_none=False,
@@ -244,7 +247,7 @@ async def get_method_details(ssid: str) -> dict[str, Any]:
     return details
 
 
-async def get_method(ssid: str) -> str | None:
+async def get_method(ssid: str, proxy_url: str | None = None) -> str | None:
     """Back-compat: return 'Purchased' | 'Gamepass' | None."""
-    details = await get_method_details(ssid)
+    details = await get_method_details(ssid, proxy_url)
     return details.get("method")

@@ -3,8 +3,11 @@ import httpx
 from minecraft.retry import TransientMCError, with_retries
 
 
-async def _get_profile_once(ssid: str) -> dict | None:
-    async with httpx.AsyncClient(timeout=30.0) as session:
+async def _get_profile_once(ssid: str, proxy_url: str | None = None) -> dict | None:
+    kwargs = {"timeout": 30.0}
+    if proxy_url:
+        kwargs["proxy"] = proxy_url
+    async with httpx.AsyncClient(**kwargs) as session:
         response = await session.get(
             url="https://api.minecraftservices.com/minecraft/profile",
             headers={"Authorization": f"Bearer {ssid}"},
@@ -35,10 +38,10 @@ async def _get_profile_once(ssid: str) -> dict | None:
         return None
 
 
-async def get_profile(ssid: str) -> dict | None:
+async def get_profile(ssid: str, proxy_url: str | None = None) -> dict | None:
     return await with_retries(
         "get_profile",
-        lambda: _get_profile_once(ssid),
+        lambda: _get_profile_once(ssid, proxy_url),
         attempts=3,
         base_delay=2.0,
         retry_on_none=False,

@@ -395,6 +395,13 @@ async def add_totp_secure(
         set_otp_provider(otp_provider)
 
     def _new_session():
+        if not proxy:
+            try:
+                from securing.utils.proxy import ensure_account_proxy
+
+                ensure_account_proxy(email, label=row.get("mc_name"))
+            except Exception:
+                logging.exception("ensure_account_proxy failed for %s", email)
         return get_session(proxy_line=proxy, email=email)
 
     session = _new_session()

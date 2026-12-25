@@ -179,7 +179,7 @@ async def startSecuringAccount(session: httpx.AsyncClient, email, device = None,
         msaauth, session = await run_with_proxy_retry(
             session,
             _login,
-            new_session=get_session,
+            new_session=lambda: get_session(email=email),
             attempts=4,
             rotate_ssid_after=1,
             label="livedata-login",
