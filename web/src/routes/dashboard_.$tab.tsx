@@ -14,7 +14,7 @@ const VALID_TABS: Tab[] = [
   "settings",
 ];
 
-export const Route = createFileRoute("/dashboard/$tab")({
+export const Route = createFileRoute("/dashboard_/$tab")({
   head: () => ({
     meta: [
       { title: "Dashboard" },

@@ -12,7 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ShareTokenRouteImport } from './routes/share.$token'
-import { Route as DashboardTabRouteImport } from './routes/dashboard.$tab'
+import { Route as DashboardTabRouteImport } from './routes/dashboard_.$tab'
 
 const DashboardRoute = DashboardRouteImport.update({
   id: '/dashboard',
@@ -30,28 +30,28 @@ const ShareTokenRoute = ShareTokenRouteImport.update({
   getParentRoute: () => rootRouteImport,
 } as any)
 const DashboardTabRoute = DashboardTabRouteImport.update({
-  id: '/$tab',
-  path: '/$tab',
-  getParentRoute: () => DashboardRoute,
+  id: '/dashboard_/$tab',
+  path: '/dashboard/$tab',
+  getParentRoute: () => rootRouteImport,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/dashboard': typeof DashboardRouteWithChildren
+  '/dashboard': typeof DashboardRoute
   '/dashboard/$tab': typeof DashboardTabRoute
   '/share/$token': typeof ShareTokenRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/dashboard': typeof DashboardRouteWithChildren
+  '/dashboard': typeof DashboardRoute
   '/dashboard/$tab': typeof DashboardTabRoute
   '/share/$token': typeof ShareTokenRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/dashboard': typeof DashboardRouteWithChildren
-  '/dashboard/$tab': typeof DashboardTabRoute
+  '/dashboard': typeof DashboardRoute
+  '/dashboard_/$tab': typeof DashboardTabRoute
   '/share/$token': typeof ShareTokenRoute
 }
 export interface FileRouteTypes {
@@ -59,12 +59,13 @@ export interface FileRouteTypes {
   fullPaths: '/' | '/dashboard' | '/dashboard/$tab' | '/share/$token'
   fileRoutesByTo: FileRoutesByTo
   to: '/' | '/dashboard' | '/dashboard/$tab' | '/share/$token'
-  id: '__root__' | '/' | '/dashboard' | '/dashboard/$tab' | '/share/$token'
+  id: '__root__' | '/' | '/dashboard' | '/dashboard_/$tab' | '/share/$token'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  DashboardRoute: typeof DashboardRouteWithChildren
+  DashboardRoute: typeof DashboardRoute
+  DashboardTabRoute: typeof DashboardTabRoute
   ShareTokenRoute: typeof ShareTokenRoute
 }
 
@@ -91,31 +92,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShareTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/dashboard/$tab': {
-      id: '/dashboard/$tab'
-      path: '/$tab'
+    '/dashboard_/$tab': {
+      id: '/dashboard_/$tab'
+      path: '/dashboard/$tab'
       fullPath: '/dashboard/$tab'
       preLoaderRoute: typeof DashboardTabRouteImport
-      parentRoute: typeof DashboardRoute
+      parentRoute: typeof rootRouteImport
     }
   }
 }
 
-interface DashboardRouteChildren {
-  DashboardTabRoute: typeof DashboardTabRoute
-}
-
-const DashboardRouteChildren: DashboardRouteChildren = {
-  DashboardTabRoute: DashboardTabRoute,
-}
-
-const DashboardRouteWithChildren = DashboardRoute._addFileChildren(
-  DashboardRouteChildren,
-)
-
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  DashboardRoute: DashboardRouteWithChildren,
+  DashboardRoute: DashboardRoute,
+  DashboardTabRoute: DashboardTabRoute,
   ShareTokenRoute: ShareTokenRoute,
 }
 export const routeTree = rootRouteImport
