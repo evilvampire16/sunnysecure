@@ -217,11 +217,34 @@ def _emails_from_manage(html: str) -> list[str]:
 
 
 def _auth_redirect_fields(html: str) -> tuple[str, str] | None:
-    """Extract code+state for account.live.com/auth/redirect continue forms."""
-    code_m = re.search(r'<input[^>]*name="code"[^>]*value="([^"]+)"', html or "", re.I)
-    state_m = re.search(r'<input[^>]*name="state"[^>]*value="([^"]+)"', html or "", re.I)
-    if code_m and state_m:
-        return unquote(code_m.group(1)), unquote(state_m.group(1))
+    """Extract code+state for account.live.com/auth/redirect continue forms.
+
+    Parse attributes order/quotes agnostic — Microsoft's auto-submit fmHF forms
+    have used both single- and double-quoted hidden inputs.
+    """
+    code: str | None = None
+    state: str | None = None
+    for tag in re.findall(r"<input\b[^>]*>", html or "", re.I):
+        name_m = re.search(
+            r"""\bname\s*=\s*(?:"([^"]*)"|'([^']*)')""", tag, re.I
+        )
+        if not name_m:
+            continue
+        name = (name_m.group(1) or name_m.group(2) or "").strip().lower()
+        if name not in ("code", "state"):
+            continue
+        value_m = re.search(
+            r"""\bvalue\s*=\s*(?:"([^"]*)"|'([^']*)')""", tag, re.I
+        )
+        if not value_m:
+            continue
+        value = html_unescape(value_m.group(1) or value_m.group(2) or "")
+        if name == "code":
+            code = unquote(value) or None
+        else:
+            state = unquote(value) or None
+    if code and state:
+        return code, state
     return None
 
 

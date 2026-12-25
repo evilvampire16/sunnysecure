@@ -132,8 +132,8 @@ def _has_auth_redirect_form(text: str) -> bool:
     lower = (text or "").lower()
     return (
         "account.live.com/auth/redirect" in lower
-        and 'name="code"' in lower
-        and 'name="state"' in lower
+        and bool(re.search(r"""\bname\s*=\s*["']code["']""", text or "", re.I))
+        and bool(re.search(r"""\bname\s*=\s*["']state["']""", text or "", re.I))
     )
 
 
@@ -543,6 +543,38 @@ async def _send_i5600_type18(
     return url_post, sft, sent_proof, send_resp
 
 
+async def _submit_redirect_response(
+    session: httpx.AsyncClient,
+    text: str,
+    *,
+    label: str,
+) -> httpx.Response | None:
+    """POST an auth/redirect continue form, if present, and return its response."""
+    if not _has_auth_redirect_form(text):
+        return None
+    try:
+        from securing.utils.security.change_primary_alias import (
+            _submit_auth_redirect,
+        )
+
+        redirected = await _submit_auth_redirect(session, text)
+    except Exception:
+        logging.exception("security_information: auth/redirect finish failed")
+        return None
+    if redirected is None:
+        return None
+    print(f"[+] - {label} cleared via auth/redirect (no OTP needed)")
+    logging.info("security_information: %s left i5600 via auth/redirect", label)
+
+    class _R:
+        def __init__(self, body: str):
+            self.text = body
+            self.url = "https://account.live.com/auth/redirect"
+            self.status_code = 200
+
+    return _R(redirected)
+
+
 async def _finish_i5600_leave(
     session: httpx.AsyncClient,
     resp: httpx.Response | None,
@@ -559,42 +591,72 @@ async def _finish_i5600_leave(
         return None
 
     # OAuth continue form — same hop that unblocks AddAssocId / names/manage
-    if _has_auth_redirect_form(text):
-        try:
-            from securing.utils.security.change_primary_alias import (
-                _submit_auth_redirect,
-            )
-
-            redirected = await _submit_auth_redirect(session, text)
-            if redirected is not None:
-                print(f"[+] - {label} cleared via auth/redirect (no OTP needed)")
-                logging.info(
-                    "security_information: %s left i5600 via auth/redirect", label
-                )
-
-                class _R:
-                    def __init__(self, body: str):
-                        self.text = body
-                        self.url = "https://account.live.com/auth/redirect"
-                        self.status_code = 200
-
-                return _R(redirected)
-        except Exception:
-            logging.exception("security_information: auth/redirect finish failed")
+    redirected = await _submit_redirect_response(session, text, label=label)
+    if redirected is not None:
+        return redirected
 
     if _still_on_i5600(text):
         return None
 
-    # Left MFA (KMSI / SSO / proofs / manage)
-    if _find_t0(text) or _page_id(text) not in ("i5600", "i5030"):
-        print(f"[+] - {label} cleared without email OTP")
+    pid = _page_id(text)
+    # KMSI ("Stay signed in?") after MFA — submit type=28, then finish OAuth form.
+    if pid in _KMSI_PAGE_IDS:
+        url_post, sft = _extract_url_post_sft(text)
+        if url_post and sft:
+            try:
+                kmsi = await session.post(
+                    url=url_post,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    data=(
+                        f"PPFT={sft}&canary=&LoginOptions=3&type=28"
+                        "&hpgrequestid=&ctx="
+                    ),
+                    follow_redirects=True,
+                )
+            except Exception:
+                logging.exception("security_information: KMSI submit failed")
+                return None
+            kmsi_text = kmsi.text or ""
+            kmsi_url = str(getattr(kmsi, "url", "") or "")
+            if _is_ms_error_page(kmsi_text, kmsi_url):
+                return None
+            redirected = await _submit_redirect_response(
+                session, kmsi_text, label=label
+            )
+            if redirected is not None:
+                return redirected
+            if not _still_on_i5600(kmsi_text):
+                print(
+                    f"[+] - {label} cleared KMSI without email OTP "
+                    f"(pageId={_page_id(kmsi_text) or '?'})"
+                )
+                return kmsi
+
+    # Left MFA (SSO / proofs / manage / unknown page)
+    if _find_t0(text):
+        print(f"[+] - {label} cleared without email OTP (t0 page)")
         logging.info(
-            "security_information: %s left i5600 (pageId=%s)",
-            label,
-            _page_id(text),
+            "security_information: %s left i5600 via t0", label
         )
         return resp
-    return None
+    if pid is None:
+        # type=18 ("Send code") often returns JSON/empty/shell HTML, not the
+        # challenge page — that does NOT mean MFA was satisfied. Keep going to
+        # the OTP prompt instead of falsely reporting "cleared".
+        print(
+            f"[~] - {label}: response without PageID/t0 — continuing OTP challenge"
+        )
+        return None
+    print(
+        f"[+] - {label} cleared without email OTP "
+        f"(pageId={pid}, status={getattr(resp, 'status_code', '?')})"
+    )
+    logging.info(
+        "security_information: %s left i5600 (pageId=%s)",
+        label,
+        pid,
+    )
+    return resp
 
 
 async def _complete_i5600_email_otc(
