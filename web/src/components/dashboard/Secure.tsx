@@ -758,6 +758,7 @@ function SecureForm({
                 password,
                 security_email: customSecurityEmail,
                 recovery_code: secret,
+                totp_secret: totp.trim() || null,
                 proxy: proxyChoice || null,
                 primary_alias: primaryAlias.trim() || null,
               };
@@ -1309,6 +1310,25 @@ function SecureForm({
                         className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
                         required
                       />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="block text-sm font-medium">
+                        Authenticator secret{" "}
+                        <span className="text-muted-foreground">
+                          (optional — skips email OTP)
+                        </span>
+                      </label>
+                      <input
+                        type="text"
+                        value={totp}
+                        onChange={(e) => setTotp(e.target.value)}
+                        placeholder="udbah7klc4getf74"
+                        className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Use an existing authenticator secret to log in with
+                        password + TOTP instead of a security-email code.
+                      </p>
                     </div>
                     <div className="space-y-2">
                       <label className="block text-sm font-medium">

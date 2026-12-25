@@ -373,6 +373,7 @@ async def _add_outlook_alias(
     security_email: str | None = None,
     account_email: str | None = None,
     password: str | None = None,
+    totp_secret: str | None = None,
 ) -> bool:
     """POST AddAssocId. Returns True if Microsoft accepted the new alias."""
     full = f"{local}@outlook.com"
@@ -441,6 +442,7 @@ async def _add_outlook_alias(
                 security_email=security_email,
                 account_email=account_email,
                 password=password,
+                totp_secret=totp_secret,
             )
             body = html2
             if getattr(session, "_mfa_otp_rate_limited", False):
@@ -802,6 +804,7 @@ async def _elevate_for_names_manage(
     security_email: str | None,
     account_email: str | None,
     password: str | None,
+    totp_secret: str | None = None,
 ) -> tuple[str, str | None, list[str]]:
     """Pass SA_20MIN / recover / i5600 so names/manage returns a real canary.
 
@@ -923,6 +926,7 @@ async def _elevate_for_names_manage(
         security_email=security_email,
         account_email=account_email,
         password=password,
+        totp_secret=totp_secret,
         wait_slices=(40.0, 50.0),
         label="Names MFA",
         try_password_first=try_password_first,
@@ -943,6 +947,7 @@ async def change_primary_alias(
     security_email: str | None = None,
     account_email: str | None = None,
     password: str | None = None,
+    totp_secret: str | None = None,
 ) -> bool:
     """
     ``email`` is the local-part only (e.g. sunnyabc123).
@@ -1024,6 +1029,7 @@ async def change_primary_alias(
                 security_email=security_email,
                 account_email=account_email,
                 password=password,
+                totp_secret=totp_secret,
             )
             if not added:
                 # One retry with a fresh manage canary
@@ -1038,6 +1044,7 @@ async def change_primary_alias(
                         security_email=security_email,
                         account_email=account_email,
                         password=password,
+                        totp_secret=totp_secret,
                     )
                     if not added:
                         return False

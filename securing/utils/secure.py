@@ -898,6 +898,29 @@ async def secure(
             log.warning("remove_store_content_devices soft-fail: %s", exc)
             _progress(f"Store content devices: failed ({exc.__class__.__name__})")
 
+        # Add an authenticator before alias change so AddAssocId MFA can be
+        # cleared with a TOTP code instead of an email OTP.
+        pre_alias_auth_secret = None
+        if replace_alias:
+            current_auth = str(
+                (account_info.get("microsoft") or {}).get("auth_secret") or ""
+            )
+            if current_auth in ("", "Disabled", "Failed", "Unknown"):
+                try:
+                    _progress("Adding authenticator for alias verification…")
+                    pre_alias_auth_secret = await add_authenticator(
+                        session, enable_tfa=False
+                    )
+                    account_info["microsoft"]["auth_secret"] = pre_alias_auth_secret
+                    print(
+                        f"[+] - Pre-alias authenticator added "
+                        f"({pre_alias_auth_secret})"
+                    )
+                except Exception as exc:
+                    log.warning("pre-alias add_authenticator failed: %s", exc)
+            else:
+                pre_alias_auth_secret = current_auth
+
         # Seed login email before alias replace (updated only if MakePrimary wins)
         if main_email:
             account_info["microsoft"]["email"] = main_email
@@ -993,6 +1016,10 @@ async def secure(
                             or main_email
                         ),
                         password=ms_live.get("password"),
+                        totp_secret=(
+                            pre_alias_auth_secret
+                            or ms_live.get("auth_secret")
+                        ),
                     )
                     if changed:
                         account_info["microsoft"]["email"] = f"{primaryEmail}@outlook.com"
@@ -1290,13 +1317,33 @@ async def secure(
 
         # Add Authenticator
         if enable_2fa:
-            _progress(
-                "Adding authenticator + enabling 2FA requirement…"
-                if require_2fa
-                else "Adding authenticator login method (2FA requirement off)…"
+            existing_auth = str(
+                (account_info.get("microsoft") or {}).get("auth_secret") or ""
             )
+            if (
+                pre_alias_auth_secret
+                and existing_auth
+                and existing_auth not in ("", "Disabled", "Failed", "Unknown")
+                and not require_2fa
+            ):
+                _progress("Authenticator already added (2FA requirement off)")
+                print(f"[+] - Reusing authenticator ({existing_auth})")
+            else:
+                _progress(
+                    "Adding authenticator + enabling 2FA requirement…"
+                    if require_2fa
+                    else "Adding authenticator login method (2FA requirement off)…"
+                )
             try:
-                auth = await add_authenticator(session, enable_tfa=require_2fa)
+                if (
+                    pre_alias_auth_secret
+                    and existing_auth
+                    and existing_auth not in ("", "Disabled", "Failed", "Unknown")
+                    and not require_2fa
+                ):
+                    auth = existing_auth
+                else:
+                    auth = await add_authenticator(session, enable_tfa=require_2fa)
                 account_info["microsoft"]["auth_secret"] = auth
                 print(f"[+] - Added Authenticator ({auth})")
                 _progress(

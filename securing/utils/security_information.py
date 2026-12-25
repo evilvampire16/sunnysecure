@@ -689,6 +689,7 @@ async def _complete_i5600_email_otc(
     security_email: str,
     account_email: str | None,
     password: str | None = None,
+    totp_secret: str | None = None,
     wait_slices: tuple[float, ...] = (45.0, 60.0, 45.0),
     label: str = "Proofs MFA",
     try_password_first: bool = False,
@@ -757,6 +758,72 @@ async def _complete_i5600_email_otc(
         except Exception:
             logging.exception("security_information: i5600 password fallback failed")
         return None
+
+    # Authenticator app proof (type 10/14) — avoids email OTP entirely.
+    if totp_secret:
+        try:
+            from securing.utils.login_authenticator import _extract_totp_proof
+
+            totp_proof_data = _extract_totp_proof(text)
+        except Exception:
+            totp_proof_data = None
+        if totp_proof_data:
+            try:
+                from shared.gen_totp import totp as _gen_totp
+
+                totp_code = await _gen_totp(totp_secret)
+            except Exception:
+                totp_code = None
+            if totp_code:
+                print(f"[~] - {label}: trying authenticator app code…")
+                for otc_type in ("19", "27"):
+                    payload = {
+                        "login": login,
+                        "loginfmt": login,
+                        "otc": totp_code,
+                        "SentProofIDE": totp_proof_data,
+                        "PPFT": sft,
+                        "type": otc_type,
+                        "GeneralVerify": "false",
+                        "AddTD": "true",
+                        "canary": "",
+                        "sacxt": "1",
+                        "hpgrequestid": "",
+                        "hideSmsInMfaProofs": "false",
+                        "infoPageShown": "0",
+                    }
+                    try:
+                        resp_totp = await session.post(
+                            url=url_post,
+                            headers={
+                                "Content-Type": "application/x-www-form-urlencoded"
+                            },
+                            data=payload,
+                            follow_redirects=True,
+                        )
+                    except Exception:
+                        logging.exception(
+                            "security_information: i5600 TOTP submit failed"
+                        )
+                        break
+                    finished = await _finish_i5600_leave(
+                        session, resp_totp, label=label
+                    )
+                    if finished is not None:
+                        print(
+                            f"[+] - {label} cleared with authenticator app"
+                        )
+                        return finished
+                    t_txt = resp_totp.text or ""
+                    if "urlPost" in t_txt:
+                        up2, sft2 = _extract_url_post_sft(t_txt)
+                        if up2:
+                            url_post = up2
+                        if sft2:
+                            sft = sft2
+                print(
+                    f"[!] - {label}: authenticator code not accepted — falling back to email OTP"
+                )
 
     if try_password_first:
         early = await _password_attempt()

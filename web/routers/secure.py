@@ -266,6 +266,7 @@ async def finish_existing_flow(body: FinishFlowRequest, user: str = Depends(requ
     password = (body.password or "").strip()
     security_email = (body.security_email or "").strip()
     recovery_code = (body.recovery_code or "").strip()
+    totp_secret = (body.totp_secret or "").strip()
     if not email or "@" not in email:
         raise HTTPException(400, "Valid email is required.")
     if not password:
@@ -300,6 +301,7 @@ async def finish_existing_flow(body: FinishFlowRequest, user: str = Depends(requ
                     "password": password,
                     "security_email": security_email,
                     "recovery_code": recovery_code,
+                    "totp_secret": totp_secret or None,
                 },
                 proxy=proxy,
                 primary_alias=primary_alias,

@@ -27,6 +27,7 @@ class FinishFlowRequest(BaseModel):
     password: str
     security_email: str
     recovery_code: str
+    totp_secret: str | None = None
     proxy: str | None = None
     primary_alias: str | None = None
 
