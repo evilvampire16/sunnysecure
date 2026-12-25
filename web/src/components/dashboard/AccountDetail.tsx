@@ -8,6 +8,7 @@ import { cn, simplify } from "@/lib/utils";
 import { authHeaders } from "./context";
 import type { EmailEntry, EmailMessage } from "./types";
 import type { Account } from "./Accounts";
+import { AccountSummaryPanel, PurchasesPanel } from "./AccountInsights";
 
 function CopyableValue({ value, mono, breakAll, title, muted, italic, className }: { value?: string | null; mono?: boolean; breakAll?: boolean; title?: string; muted?: boolean; italic?: boolean; className?: string }) {
   const hasValue = !!value && value !== "false" && value !== "None";
@@ -377,8 +378,9 @@ export function AccountDetail({ account, onBack }: { account: Account; onBack: (
         <div className="db-skin-viewer-card" ref={skinRef}>
           {skinSize && (
           <ReactSkinview3d
-            skinUrl={`https://mc-heads.net/skin/${detail.mc_name || "MHF_Steve"}`}
-            capeUrl={detail.mc_capes && detail.mc_name ? `https://mc-heads.net/cape/${detail.mc_name}` : undefined}
+            key={`${detail.mc_uuid || ""}-${detail.mc_name || ""}`}
+            skinUrl={`https://mc-heads.net/skin/${encodeURIComponent(detail.mc_uuid || detail.mc_name || "MHF_Steve")}`}
+            capeUrl={detail.mc_capes && !/^no capes$/i.test(detail.mc_capes) && (detail.mc_uuid || detail.mc_name) ? `https://mc-heads.net/cape/${encodeURIComponent(detail.mc_uuid || detail.mc_name)}` : undefined}
             width={skinSize.width}
             height={skinSize.height}
           />
@@ -483,6 +485,11 @@ export function AccountDetail({ account, onBack }: { account: Account; onBack: (
             </button>
           </div>
         </div>
+      </div>
+
+      <div className="mb-4 space-y-4">
+        <AccountSummaryPanel detail={detail as any} />
+        <PurchasesPanel detail={detail as any} />
       </div>
 
       <div style={{ display: "flex", gap: "1.25rem", flexWrap: "wrap" }}>

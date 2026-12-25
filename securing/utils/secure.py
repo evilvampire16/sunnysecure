@@ -485,6 +485,15 @@ async def secure(
     account_info["microsoft"]["region"] = owner_info.get("region") or "Failed to Get"
     account_info["microsoft"]["birthday"] = owner_info.get("birthday") or "Failed to Get"
     account_info["microsoft"]["language"] = owner_info.get("msaDisplayLanguage") or "Failed to Get"
+    account_info["microsoft"]["account_created"] = (
+        owner_info.get("accountCreatedDate")
+        or owner_info.get("accountCreated")
+        or owner_info.get("creationDate")
+        or owner_info.get("createdDate")
+        or owner_info.get("memberSince")
+        or owner_info.get("signupDate")
+        or ""
+    )
     account_info["microsoft"]["phones"] = (
         (contacts.get("msaPhones") or []) + (contacts.get("mmxPhones") or [])
     )

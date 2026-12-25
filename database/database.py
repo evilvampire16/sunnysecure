@@ -145,6 +145,8 @@ class DBConnection:
             "ALTER TABLE secured_accounts ADD COLUMN validation_status TEXT",
             "ALTER TABLE secured_accounts ADD COLUMN validation_detail TEXT",
             "ALTER TABLE secured_accounts ADD COLUMN validated_at TIMESTAMP",
+            "ALTER TABLE secured_accounts ADD COLUMN ms_account_created TEXT",
+            "ALTER TABLE secured_accounts ADD COLUMN mc_uuid TEXT",
         ):
             try:
                 self.cursor.execute(stmt)
@@ -300,15 +302,17 @@ class DBConnection:
                 ms_first_name, ms_last_name, ms_full_name, ms_region, ms_birthday, ms_language,
                 ms_family, ms_devices, ms_cards,
                 ms_subscriptions_active, ms_subscriptions_canceled, ms_subscriptions_commercial,
-                mc_name, mc_method, mc_gamertag, mc_uchange, mc_capes, mc_ssid
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                mc_name, mc_method, mc_gamertag, mc_uchange, mc_capes, mc_ssid,
+                ms_account_created, mc_uuid
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             account_id,
             ms["email"], ms["security_email"], ms["password"], ms["recovery_code"], ms["auth_secret"],
             ms["firstName"], ms["lastName"], ms["fullName"], ms["region"], ms["birthday"], ms["language"],
             json.dumps(ms["family"]), json.dumps(ms["devices"]), json.dumps(ms["cards"]),
             json.dumps(subs["active"]), json.dumps(subs["canceled"]), json.dumps(subs["commercial"]),
-            mc["name"], mc["method"], mc["gamertag"], mc["uchange"], mc["capes"], str(mc["SSID"])
+            mc["name"], mc["method"], mc["gamertag"], mc["uchange"], mc["capes"], str(mc["SSID"]),
+            ms.get("account_created") or "", mc.get("uuid") or ""
         ))
         self.conn.commit()
 
@@ -439,7 +443,8 @@ class DBConnection:
                    ms_family, ms_devices, ms_cards,
                    ms_subscriptions_active, ms_subscriptions_canceled, ms_subscriptions_commercial,
                    mc_name, mc_method, mc_gamertag, mc_uchange, mc_capes, mc_ssid, secured_at,
-                   validation_status, validation_detail, validated_at
+                   validation_status, validation_detail, validated_at,
+                   ms_account_created, mc_uuid
             FROM `secured_accounts` WHERE account_id = ?
         """, (account_id,)).fetchone()
 
@@ -453,6 +458,7 @@ class DBConnection:
             "ms_subscriptions_active", "ms_subscriptions_canceled", "ms_subscriptions_commercial",
             "mc_name", "mc_method", "mc_gamertag", "mc_uchange", "mc_capes", "mc_ssid", "secured_at",
             "validation_status", "validation_detail", "validated_at",
+            "ms_account_created", "mc_uuid",
         ]
         data = dict(zip(keys, row))
         json_fields = [

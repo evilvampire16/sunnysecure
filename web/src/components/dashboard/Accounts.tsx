@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { useNotifications, authHeaders } from "./context";
 import type { EmailEntry, EmailMessage } from "./types";
+import { AccountSummaryPanel, PurchasesPanel } from "./AccountInsights";
 
 export type Account = {
   account_id: string;
@@ -20,6 +21,8 @@ export type Account = {
   mc_method: string;
   mc_gamertag: string;
   mc_capes: string;
+  mc_uuid?: string;
+  ms_account_created?: string;
   secured_at: string;
   ms_security_email?: string;
   ms_password?: string;
@@ -803,8 +806,9 @@ export function AccountDetail({
         <div className="db-skin-viewer-card" ref={skinRef}>
           {skinSize && (
           <ReactSkinview3d
-            skinUrl={`https://mc-heads.net/skin/${detail.mc_name || "MHF_Steve"}`}
-            capeUrl={detail.mc_capes && detail.mc_name ? `https://mc-heads.net/cape/${detail.mc_name}` : undefined}
+            key={`${detail.mc_uuid || ""}-${detail.mc_name || ""}`}
+            skinUrl={`https://mc-heads.net/skin/${encodeURIComponent(detail.mc_uuid || detail.mc_name || "MHF_Steve")}`}
+            capeUrl={detail.mc_capes && !/^no capes$/i.test(detail.mc_capes) && (detail.mc_uuid || detail.mc_name) ? `https://mc-heads.net/cape/${encodeURIComponent(detail.mc_uuid || detail.mc_name)}` : undefined}
             width={skinSize.width}
             height={skinSize.height}
           />
@@ -961,6 +965,11 @@ export function AccountDetail({
             </button>
           </div>
         </div>
+      </div>
+
+      <div className="mb-4 space-y-4">
+        <AccountSummaryPanel detail={detail as any} />
+        <PurchasesPanel detail={detail as any} />
       </div>
 
       <div style={{ display: "flex", gap: "1.25rem", flexWrap: "wrap" }}>

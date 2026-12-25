@@ -6,12 +6,16 @@ from pydantic import BaseModel, Field
 from database.database import DBConnection
 from web.config import require_auth
 from datetime import datetime
+import asyncio
+import httpx
 import json
 import time
 import logging
 
 router = APIRouter()
 log = logging.getLogger(__name__)
+
+_CATALOG_CACHE: dict[str, dict] = {}
 
 
 class BulkDeleteRequest(BaseModel):
@@ -20,6 +24,68 @@ class BulkDeleteRequest(BaseModel):
 
 class ValidateRequest(BaseModel):
     account_ids: list[str] = Field(default_factory=list)
+
+
+class CatalogRequest(BaseModel):
+    product_ids: list[str] = Field(default_factory=list)
+
+
+@router.post("/api/catalog/products")
+async def catalog_products(body: CatalogRequest, user: str = Depends(require_auth)):
+    ids = []
+    for pid in body.product_ids:
+        p = str(pid or "").strip()
+        if p and len(p) <= 80 and p not in ids:
+            ids.append(p)
+    ids = ids[:50]
+    if not ids:
+        return {"products": {}}
+
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        async def fetch(pid: str):
+            if pid in _CATALOG_CACHE:
+                return pid, _CATALOG_CACHE[pid]
+            try:
+                resp = await client.get(
+                    f"https://displaycatalog.mp.microsoft.com/v7.0/products/{pid}",
+                    params={
+                        "market": "US",
+                        "languages": "en-US",
+                        "fieldsTemplate": "Details",
+                    },
+                )
+                if resp.status_code != 200:
+                    return pid, {}
+                data = resp.json()
+                product = (data or {}).get("Product") or {}
+                localized = (product.get("LocalizedProperties") or [{}])[0] or {}
+                title = localized.get("ProductTitle") or ""
+                images = localized.get("Images") or []
+                image = None
+                for img in images:
+                    if not isinstance(img, dict) or not img.get("Uri"):
+                        continue
+                    if str(img.get("ImagePurpose") or "").lower() in ("tile", "logo", "boxart"):
+                        image = img.get("Uri")
+                        break
+                if not image and images and isinstance(images[0], dict):
+                    image = images[0].get("Uri")
+                if isinstance(image, str) and image.startswith("//"):
+                    image = "https:" + image
+                info = {
+                    "title": title,
+                    "image": image,
+                    "product_type": product.get("ProductType") or "",
+                }
+                if info["title"] or info["image"]:
+                    _CATALOG_CACHE[pid] = info
+                    return pid, info
+            except Exception as exc:
+                log.debug("catalog lookup failed for %s: %s", pid, exc.__class__.__name__)
+            return pid, {}
+
+        pairs = await asyncio.gather(*(fetch(pid) for pid in ids))
+    return {"products": {pid: info for pid, info in pairs if info}}
 
 
 def _usable_rc(value: str | None) -> str | None:
