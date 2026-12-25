@@ -443,6 +443,12 @@ async def _add_outlook_alias(
                 password=password,
             )
             body = html2
+            if getattr(session, "_mfa_otp_rate_limited", False):
+                print(
+                    "[!] - Microsoft is rate-limiting email codes — wait 15–30 minutes "
+                    "before retrying."
+                )
+                return False
             if full.lower() in emails2:
                 print(f"[+] - Added alias ({full}) — confirmed after MFA")
                 return True
@@ -812,6 +818,9 @@ async def _elevate_for_names_manage(
         _extract_url_post_sft,
         _extract_email_otc_proof,
     )
+
+    if getattr(session, "_mfa_otp_rate_limited", False):
+        return html or "", None, _emails_from_manage(text)
 
     text = html or ""
     # Always chase continue / recover forms first

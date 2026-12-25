@@ -999,6 +999,16 @@ async def secure(
                         account_info["microsoft"]["primary_alias_replaced"] = True
                         _progress(f"Primary alias changed: {primaryEmail}@outlook.com")
                         break
+                    if getattr(session, "_mfa_otp_rate_limited", False):
+                        print(
+                            "[!] - Primary alias blocked: Microsoft rate-limited "
+                            "email codes — wait 15–30 minutes before retrying."
+                        )
+                        _progress(
+                            "Primary alias change blocked — Microsoft rate-limited "
+                            "email codes (wait 15–30 min)"
+                        )
+                        break
                     # Detect sunny we already parked on the account
                     if not requested_local:
                         try:

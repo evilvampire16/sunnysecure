@@ -378,6 +378,19 @@ def _gotc_state_ok(data: dict) -> bool:
     return False
 
 
+def _is_rate_limit_text(text: str) -> bool:
+    low = (text or "").lower().replace(" ", "")
+    return (
+        '"state":206' in low
+        or '"state":"206"' in low
+        or "state=206" in low
+        or "state206" in low
+        or "toomanycoderequests" in low
+        or "temporarilyblockedemailcodes" in low
+        or "temporarily blocked email" in (text or "").lower()
+    )
+
+
 async def _send_i5600_otc(
     session: httpx.AsyncClient,
     *,
@@ -385,12 +398,14 @@ async def _send_i5600_otc(
     sft: str,
     sent_proof: str,
     security_email: str,
-) -> bool:
+) -> tuple[bool, bool]:
     """Request MFA email OTC via GetOneTimeCode.
 
-    Prefer eOTT_OtcLogin (same as login OTP). PrivProofConfirm often returns
-    State 204 on proofs MFA and must NOT be treated as success.
+    Returns ``(sent, rate_limited)``. Prefer eOTT_OtcLogin (same as login OTP).
+    PrivProofConfirm often returns State 204 on proofs MFA and must NOT be
+    treated as success.
     """
+    rate_limited = False
     purposes = (
         "eOTT_OtcLogin",
         "eOTT_PrivProofConfirm",
@@ -439,6 +454,14 @@ async def _send_i5600_otc(
             continue
         if not isinstance(data, dict):
             continue
+        if _is_rate_limit_text(body):
+            rate_limited = True
+            logging.warning(
+                "security_information: GetOneTimeCode purpose=%s rate-limited (State=%s)",
+                purpose,
+                data.get("State", data.get("state")),
+            )
+            continue
         if _gotc_state_ok(data):
             logging.info(
                 "security_information: GetOneTimeCode purpose=%s accepted (State=%s)",
@@ -452,7 +475,7 @@ async def _send_i5600_otc(
             data.get("State", data.get("state")),
             data.get("error") or data.get("ErrorCode") or data.get("errorCode"),
         )
-    return False
+    return False, rate_limited
 
 
 async def _send_i5600_type18(
@@ -799,6 +822,13 @@ async def _complete_i5600_email_otc(
         return finished
 
     type18_text = type18_resp.text or ""
+    if _is_rate_limit_text(type18_text):
+        print(
+            "[!] - Microsoft temporarily blocked email codes (too many requests). "
+            "Wait 15–30 minutes, then retry once."
+        )
+        setattr(session, "_mfa_otp_rate_limited", True)
+        return None
     if _still_on_i5600(type18_text):
         text = type18_text
         url_post2, sft2 = _extract_url_post_sft(type18_text)
@@ -810,13 +840,20 @@ async def _complete_i5600_email_otc(
         if proof2:
             sent_proof = proof2["data"]
 
-    gotc_ok = await _send_i5600_otc(
+    gotc_ok, gotc_rate_limited = await _send_i5600_otc(
         session,
         login=login,
         sft=sft,
         sent_proof=sent_proof,
         security_email=security_email,
     )
+    if gotc_rate_limited:
+        print(
+            "[!] - Microsoft temporarily blocked email codes (too many requests). "
+            "Wait 15–30 minutes, then retry once."
+        )
+        setattr(session, "_mfa_otp_rate_limited", True)
+        return None
     if gotc_ok:
         logging.info("security_information: GetOneTimeCode confirmed send after type=18")
 
@@ -858,13 +895,20 @@ async def _complete_i5600_email_otc(
             finished = await _finish_i5600_leave(session, type18_resp, label=label)
             if finished is not None:
                 return finished
-            await _send_i5600_otc(
+            _, retry_rate_limited = await _send_i5600_otc(
                 session,
                 login=login,
                 sft=sft,
                 sent_proof=sent_proof,
                 security_email=security_email,
             )
+            if retry_rate_limited:
+                print(
+                    "[!] - Microsoft temporarily blocked email codes (too many requests). "
+                    "Wait 15–30 minutes, then retry once."
+                )
+                setattr(session, "_mfa_otp_rate_limited", True)
+                return None
 
     if not code:
         late = await _password_attempt()
