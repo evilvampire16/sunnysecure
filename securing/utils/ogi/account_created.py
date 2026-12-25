@@ -21,8 +21,14 @@ the order fallback as exact.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import logging
-from datetime import datetime, timezone
+import secrets
+import urllib.parse
+import uuid
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -288,13 +294,285 @@ def fallback_account_created(orders: list[dict] | None) -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# Outlook mailbox evidence
+#
+# The original Microsoft registration / welcome email is the only first-party
+# exact evidence older accounts have (Microsoft support can also look up the
+# creation date internally, but no public API returns it). When the welcome
+# email was deleted, the oldest surviving message in the mailbox is still a
+# much tighter upper bound than the earliest purchase date. OWA exposes its
+# search API to the signed-in session via a silent OAuth code flow using the
+# same first-party client id the web app uses.
+# ---------------------------------------------------------------------------
+
+_OUTLOOK_CLIENT_ID = "9199bf20-a13f-4107-85dc-02114787ef48"
+_OUTLOOK_REDIRECT_URI = "https://outlook.live.com/mail/oauthRedirect.html"
+_OUTLOOK_SCOPE = "service::outlook.office.com::MBI_SSL openid profile offline_access"
+_OUTLOOK_SEARCH_URL = "https://outlook.live.com/searchservice/api/v2/query"
+_ANCHOR_TENANT = "84df9e7f-e9f6-40af-b435-aaaaaaaaaaaa"
+_MAILBOX_SEARCH_FROM = date(1990, 1, 1)
+
+
+def _puid_from_session(session: httpx.AsyncClient) -> str | None:
+    raw = get_cookie(session, "AMCSecAuthJWT")
+    if not raw or raw.count(".") < 2:
+        return None
+    try:
+        segment = raw.split(".")[1]
+        padded = segment + "=" * ((4 - len(segment) % 4) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded))
+    except Exception:
+        return None
+    if not isinstance(claims, dict):
+        return None
+    puid = str(claims.get("puid") or "").strip()
+    return puid or None
+
+
+async def _outlook_access_token(session: httpx.AsyncClient) -> str | None:
+    """Acquire an Outlook web access token from the existing signed-in session."""
+    verifier = (
+        base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+    )
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .rstrip(b"=")
+        .decode()
+    )
+    state = (
+        base64.urlsafe_b64encode(
+            json.dumps(
+                {
+                    "id": secrets.token_hex(16),
+                    "meta": {"interactionType": "silent"},
+                }
+            ).encode()
+        )
+        .rstrip(b"=")
+        .decode()
+    )
+    params = {
+        "client_id": _OUTLOOK_CLIENT_ID,
+        "scope": _OUTLOOK_SCOPE,
+        "redirect_uri": _OUTLOOK_REDIRECT_URI,
+        "response_type": "code",
+        "response_mode": "fragment",
+        "client_info": "1",
+        "clidata": "1",
+        "prompt": "none",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "nonce": secrets.token_urlsafe(16),
+        "state": state,
+    }
+    resp = await session.get(
+        "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize",
+        params=params,
+        headers={"Accept": "text/html"},
+        follow_redirects=True,
+        timeout=30.0,
+    )
+    final = str(getattr(resp, "url", "") or "")
+    code = None
+    if "#" in final:
+        code = urllib.parse.parse_qs(final.split("#", 1)[1]).get("code", [None])[0]
+    if not code and "?" in final:
+        code = urllib.parse.parse_qs(final.split("?", 1)[1]).get("code", [None])[0]
+    if not code:
+        log.info("outlook oauth silent flow returned no code (status=%s)", resp.status_code)
+        return None
+    tok_resp = await session.post(
+        "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+        data={
+            "client_id": _OUTLOOK_CLIENT_ID,
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": _OUTLOOK_REDIRECT_URI,
+            "code_verifier": verifier,
+        },
+        headers={
+            "Origin": "https://outlook.live.com",
+            "Referer": "https://outlook.live.com/",
+        },
+        timeout=30.0,
+    )
+    if tok_resp.status_code != 200:
+        log.info("outlook oauth token exchange failed: %s", tok_resp.status_code)
+        return None
+    data = tok_resp.json()
+    token = data.get("access_token") if isinstance(data, dict) else None
+    return str(token) if token else None
+
+
+async def _owa_search(
+    session: httpx.AsyncClient,
+    token: str,
+    anchor: str,
+    query: str,
+    *,
+    size: int = 1,
+) -> int | None:
+    """Run an OWA KQL search and return the total conversation count."""
+    payload = {
+        "Cvid": str(uuid.uuid4()),
+        "Scenario": {"Name": "owa.react"},
+        "TimeZone": "Central Standard Time",
+        "TextDecorations": "Off",
+        "EntityRequests": [
+            {
+                "EntityType": "Conversation",
+                "ContentSources": ["Exchange"],
+                "Filter": {
+                    "Or": [
+                        {"Term": {"DistinguishedFolderName": "msgfolderroot"}},
+                        {"Term": {"DistinguishedFolderName": "DeletedItems"}},
+                    ]
+                },
+                "From": 0,
+                "Query": {"QueryString": query},
+                "RefiningQueries": None,
+                "Size": size,
+                "Sort": [
+                    {"Field": "Score", "SortDirection": "Desc", "Count": 7},
+                    {"Field": "Time", "SortDirection": "Desc"},
+                ],
+                "EnableTopResults": True,
+                "TopResultsCount": 7,
+            }
+        ],
+        "QueryAlterationOptions": {
+            "EnableSuggestion": True,
+            "EnableAlteration": True,
+            "SupportedRecourseDisplayTypes": [
+                "Suggestion",
+                "NoResultModification",
+                "NoResultFolderRefinerModification",
+                "NoRequeryModification",
+                "Modification",
+                "Extension",
+            ],
+        },
+        "LogicalId": str(uuid.uuid4()),
+    }
+    resp = await session.post(
+        f"{_OUTLOOK_SEARCH_URL}?n=1&cri={uuid.uuid4()}&cv=autosecure",
+        json=payload,
+        headers={
+            "Authorization": f'MSAuth1.0 usertoken="{token}", type="MSACT"',
+            "X-AnchorMailbox": anchor,
+            "x-owa-canary": "X-OWA-CANARY_cookie_is_null_or_empty",
+            "x-ms-appname": "owa-reactmail",
+            "x-req-source": "Mail",
+            "Accept": "*/*",
+            "Origin": "https://outlook.live.com",
+            "Referer": "https://outlook.live.com/",
+        },
+        timeout=30.0,
+    )
+    if resp.status_code != 200:
+        log.info("owa search failed: status=%s", resp.status_code)
+        return None
+    try:
+        data = resp.json()
+    except Exception:
+        return None
+    sets = (data.get("EntitySets") or [{}])[0].get("ResultSets") or [{}]
+    total = sets[0].get("Total")
+    return int(total) if isinstance(total, (int, float)) else 0
+
+
+async def probe_mailbox_oldest_email(session: httpx.AsyncClient) -> dict:
+    """Find the oldest surviving email in the account's Outlook mailbox.
+
+    This is an upper bound on the account creation date (the account must
+    have existed when the first email was delivered). It is the best
+    available evidence when the original welcome email is gone.
+    """
+    result: dict[str, Any] = {
+        "value": None,
+        "source": None,
+        "confidence": "none",
+        "is_exact": False,
+        "note": "Outlook mailbox probe did not run.",
+    }
+    puid = _puid_from_session(session)
+    if not puid:
+        result["note"] = "Outlook mailbox probe skipped: no PUID in session."
+        return result
+    token = await _outlook_access_token(session)
+    if not token:
+        result["note"] = "Outlook mailbox probe skipped: silent OAuth failed."
+        return result
+    anchor = f"PUID:{puid}@{_ANCHOR_TENANT}"
+
+    today = date.today()
+    total = await _owa_search(
+        session,
+        token,
+        anchor,
+        f"received:{_MAILBOX_SEARCH_FROM.isoformat()}..{today.isoformat()}",
+    )
+    if total is None:
+        result["note"] = "Outlook mailbox probe failed: search request error."
+        return result
+    if total == 0:
+        result["note"] = "Outlook mailbox has no messages."
+        return result
+
+    low, high = _MAILBOX_SEARCH_FROM, today
+    while low < high:
+        mid = low + timedelta(days=(high - low).days // 2)
+        count = await _owa_search(
+            session,
+            token,
+            anchor,
+            f"received:{_MAILBOX_SEARCH_FROM.isoformat()}..{mid.isoformat()}",
+        )
+        if count is None:
+            result["note"] = "Outlook mailbox probe failed during date search."
+            return result
+        if count > 0:
+            high = mid
+        else:
+            low = mid + timedelta(days=1)
+
+    oldest = low
+    result.update(
+        {
+            "value": f"{oldest:%B} {oldest.day}, {oldest.year}",
+            "source": "mailbox.oldest_email",
+            "confidence": "estimate",
+            "is_exact": False,
+            "oldest_email_date": oldest.isoformat(),
+            "note": (
+                "Earliest surviving email in the Outlook mailbox; the account "
+                "was created on or before this date."
+            ),
+        }
+    )
+    log.info("oldest mailbox email dated %s", oldest.isoformat())
+    return result
+
+
+def _parse_display_date(value: Any) -> datetime | None:
+    if not value:
+        return None
+    for fmt in ("%Y-%m-%d", "%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%m/%d/%y"):
+        try:
+            return datetime.strptime(str(value).strip()[:20], fmt)
+        except ValueError:
+            continue
+    return None
+
+
 async def resolve_account_created(
     session: httpx.AsyncClient,
     orders: list[dict] | None = None,
     *,
     tokens: dict | None = None,
 ) -> dict:
-    """Try exact API sources, then fall back to earliest order with metadata.
+    """Try exact API sources, then fall back to earliest evidence with metadata.
 
     Returns value/source/confidence/is_exact plus the exact probe evidence so a
     caller can persist e.g. ``secure_log['summary']['account_created_source']``.
@@ -309,5 +587,20 @@ async def resolve_account_created(
             "exact_probe": probe,
         }
     fallback = fallback_account_created(orders)
-    fallback["exact_probe"] = probe
-    return fallback
+    mailbox: dict[str, Any] = {}
+    try:
+        mailbox = await probe_mailbox_oldest_email(session)
+    except Exception as exc:
+        log.warning("probe_mailbox_oldest_email failed: %s", exc)
+        mailbox = {"value": None, "note": f"Mailbox probe error: {exc.__class__.__name__}"}
+
+    chosen = fallback
+    mailbox_date = _parse_display_date(mailbox.get("value"))
+    fallback_date = _parse_display_date(fallback.get("value"))
+    if mailbox_date and (fallback_date is None or mailbox_date <= fallback_date):
+        chosen = dict(mailbox)
+    chosen["exact_probe"] = probe
+    chosen["mailbox_probe"] = {
+        k: mailbox.get(k) for k in ("value", "source", "confidence", "note")
+    }
+    return chosen

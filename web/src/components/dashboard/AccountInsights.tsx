@@ -240,6 +240,9 @@ export function AccountSummaryPanel({ detail, mcProfile }: { detail: AnyRecord; 
   const createdIsEstimate =
     secureSummary.account_created_is_exact === false ||
     secureSummary.account_created_confidence === "estimate";
+  const createdFromMailbox = String(secureSummary.account_created_source || "").startsWith(
+    "mailbox."
+  );
 
   const cardsData = [
     {
@@ -255,7 +258,9 @@ export function AccountSummaryPanel({ detail, mcProfile }: { detail: AnyRecord; 
         ? `${formatDate(detail.ms_account_created)}${createdIsEstimate ? " (est.)" : ""}`
         : "Not captured",
       sub: createdIsEstimate
-        ? `On or before earliest purchase (${firstPurchase})`
+        ? createdFromMailbox
+          ? "Earliest email in mailbox (upper bound)"
+          : `On or before earliest purchase (${firstPurchase})`
         : `First purchase: ${firstPurchase}`,
     },
     {
