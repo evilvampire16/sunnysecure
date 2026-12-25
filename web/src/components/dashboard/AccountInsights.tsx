@@ -166,7 +166,9 @@ export function AccountSummaryPanel({ detail, mcProfile }: { detail: AnyRecord; 
       icon: Shirt,
       label: "Capes",
       value: capes.length ? capes.map((c) => c.alias).join(", ") : "None",
-      sub: detail.secured_at ? `Secured: ${formatDate(detail.secured_at)}` : "",
+      sub: capes.length
+        ? `${capes.filter((c) => c.state.toUpperCase() === "ACTIVE").length} active · ${capes.length} total`
+        : "No capes on account",
     },
   ];
 
