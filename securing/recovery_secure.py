@@ -331,6 +331,190 @@ def _flowtoken_from_auth(info: dict) -> tuple[str | None, str | None]:
     return proofs[0]["data"], None
 
 
+async def add_totp_secure(
+    account_id: str,
+    *,
+    proxy: str | None = None,
+    enable_tfa: bool = False,
+    otp_provider=None,
+    on_progress=None,
+) -> dict:
+    """Log in to an existing secured account and add a TOTP authenticator proof."""
+
+    def _progress(message: str) -> None:
+        if on_progress is None:
+            return
+        try:
+            on_progress(message)
+        except Exception:
+            logging.exception("totp progress callback failed")
+
+    with DBConnection() as db:
+        row = db.get_secured_account(account_id)
+    if not row:
+        return {
+            "failed": True,
+            "reason": "Account not found.",
+            "error": "Account not found.",
+            "account_id": account_id,
+        }
+
+    email = str(row.get("ms_email") or "").strip()
+    security_email = str(row.get("ms_security_email") or "").strip()
+    password = str(row.get("ms_password") or "").strip()
+    recovery_code = str(row.get("ms_recovery_code") or "").strip()
+
+    if not email or "@" not in email:
+        return {
+            "failed": True,
+            "reason": "Account has no stored Microsoft email.",
+            "error": "missing email",
+            "account_id": account_id,
+        }
+    if not security_email or "@" not in security_email:
+        return {
+            "failed": True,
+            "reason": "Account has no stored security email.",
+            "error": "missing security_email",
+            "account_id": account_id,
+        }
+    if not password or password in ("Couldn't Change!", "Unknown", "Failed"):
+        return {
+            "failed": True,
+            "reason": "Account has no usable stored password for login.",
+            "error": "missing password",
+            "account_id": account_id,
+        }
+
+    if otp_provider is not None:
+        from securing.utils.cookies.get_email_code import set_otp_provider
+
+        set_otp_provider(otp_provider)
+
+    def _new_session():
+        return get_session(proxy_line=proxy, email=email)
+
+    session = _new_session()
+    _progress("Logging in to Microsoft account…")
+
+    async def _otp_login(s):
+        max_otp_rounds = 3
+        otp_timeout_s = 60
+        code = None
+        flowtoken = None
+        last_auth_error = None
+        for round_i in range(1, max_otp_rounds + 1):
+            _progress("Requesting Microsoft login code…")
+            info = await send_auth(s, email, security_email)
+            flowtoken, auth_error = _flowtoken_from_auth(info)
+            if auth_error:
+                last_auth_error = auth_error
+                return _failure_result(
+                    email,
+                    auth_error,
+                    security_email=security_email,
+                    password=password,
+                    recovery_code=recovery_code,
+                    credentials_changed=False,
+                )
+            _progress(
+                f"Waiting for OTP code ({otp_timeout_s}s) — enter the code in the dashboard when it arrives"
+            )
+            since = time()
+            code = await get_email_code(
+                security_email, timeout=otp_timeout_s, since=since
+            )
+            print(f"Got code - {code}")
+            if code:
+                break
+            if round_i < max_otp_rounds:
+                print(
+                    f"[!] - OTP not received in {otp_timeout_s}s — "
+                    "requesting another code..."
+                )
+
+        if not code:
+            return _failure_result(
+                email,
+                last_auth_error
+                or (
+                    f"Timed out waiting for OTP after {max_otp_rounds} "
+                    "sends at the security email."
+                ),
+                security_email=security_email,
+                password=password,
+                recovery_code=recovery_code,
+                credentials_changed=False,
+            )
+
+        live = await livedata(s)
+        ppft = live["ppft"]
+        _progress("Logging in with email OTP…")
+        return await startSecuringAccount(
+            session=s,
+            email=email,
+            device=flowtoken,
+            ppft=ppft,
+            code=code,
+            recovery=False,
+            rextra={
+                "password": password,
+                "security_email": security_email,
+                "recovery_code": recovery_code,
+            },
+            command=True,
+            on_progress=on_progress,
+            totp_only=True,
+            totp_enable_tfa=enable_tfa,
+            totp_account_id=account_id,
+        )
+
+    try:
+        account, session = await run_with_proxy_retry(
+            session,
+            _otp_login,
+            new_session=_new_session,
+            attempts=4,
+            rotate_ssid_after=2,
+            label="totp-otp-login",
+            email=email,
+        )
+    except Exception as exc:
+        logging.exception("add_totp_secure failed for %s", email)
+        reason = format_exception_reason(exc)
+        if is_proxy_transport_error(exc):
+            reason = f"Network/proxy error ({reason}). Retry adding authenticator."
+        return _failure_result(
+            email,
+            reason,
+            security_email=security_email,
+            password=password,
+            recovery_code=recovery_code,
+            error=reason,
+            credentials_changed=False,
+        )
+    finally:
+        try:
+            await close_session(session)
+        except Exception:
+            pass
+
+    if isinstance(account, dict) and account.get("failed"):
+        account.setdefault("account_id", account_id)
+        return account
+    if not account:
+        return _failure_result(
+            email,
+            "Login failed.",
+            security_email=security_email,
+            password=password,
+            recovery_code=recovery_code,
+            error="no login result",
+            credentials_changed=False,
+        )
+    return account
+
+
 async def recovery_secure(
     email: str,
     method: str,

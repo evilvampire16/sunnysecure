@@ -3,7 +3,7 @@ import { KeyRound, Fingerprint, Layers, FileKey, ShieldCheck, ArrowLeft, Loader2
 import { toast } from "sonner";
 import { NotificationContext, authHeaders } from "./context";
 
-type Method = "recovery" | "finish" | "recovery-bulk" | "password" | "password-bulk";
+type Method = "recovery" | "finish" | "totp" | "recovery-bulk" | "password" | "password-bulk";
 
 const methods: {
   id: Method;
@@ -15,6 +15,7 @@ const methods: {
 }[] = [
   { id: "recovery", title: "Recovery Code", description: "Use your email and recovery code", icon: KeyRound, bulk: false },
   { id: "finish", title: "Finish Existing Secure", description: "Complete securing with current password, security email and recovery code", icon: ShieldCheck, bulk: false },
+  { id: "totp", title: "Add Authenticator (TOTP)", description: "Add an authenticator login method to an existing secured account without re-securing it", icon: Fingerprint, bulk: false },
   { id: "password", title: "Password + Secret", description: "Use your email, password and authenticator secret", icon: Fingerprint, bulk: false, needs2FA: true },
   { id: "recovery-bulk", title: "Recovery Code", description: "Secures multiple accounts via recovery code", icon: Layers, bulk: true },
   { id: "password-bulk", title: "Password + Secret", description: "Secure multiple accounts via pwd and secret", icon: FileKey, bulk: true, needs2FA: true },
@@ -50,6 +51,9 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
   const [showManualPassword, setShowManualPassword] = useState(false);
   const [primaryAlias, setPrimaryAlias] = useState("");
   const [proxyChoice, setProxyChoice] = useState("");
+  const [totpAccounts, setTotpAccounts] = useState<{ account_id: string; mc_name?: string; ms_email?: string }[]>([]);
+  const [totpAccountId, setTotpAccountId] = useState("");
+  const [totpEnableTfa, setTotpEnableTfa] = useState(false);
   const [proxyOptions, setProxyOptions] = useState<string[]>([]);
   const [proxyLabels, setProxyLabels] = useState<Record<string, string>>({});
   const [proxyAssignments, setProxyAssignments] = useState<Record<string, string>>({});
@@ -79,7 +83,7 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
   const toastIdRef = useRef<string | number | undefined>(undefined);
 
   useEffect(() => {
-    if (method.id !== "recovery" && method.id !== "finish") return;
+    if (method.id !== "recovery" && method.id !== "finish" && method.id !== "totp") return;
     fetch("/api/settings/proxy", { headers: authHeaders() })
       .then((res) => (res.ok ? res.json() : null))
       .then((d) => {
@@ -94,26 +98,39 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
         if (d?.domain) setDomain(d.domain);
       })
       .catch(() => {});
+    if (method.id === "totp") {
+      fetch("/api/accounts", { headers: authHeaders() })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((d) => {
+          if (Array.isArray(d)) setTotpAccounts(d);
+        })
+        .catch(() => {});
+    }
   }, [method.id]);
 
   function finish(ok: boolean, message: string, mcName?: string, extraDetail?: string) {
-    const identifier = method.bulk ? "entries" : email;
+    const selectedAccount = totpAccounts.find((a) => a.account_id === totpAccountId);
+    const identifier = method.id === "totp"
+      ? (selectedAccount?.ms_email || selectedAccount?.mc_name || "account")
+      : method.bulk ? "entries" : email;
     setResult({ ok, message });
     setLoading(false);
     setOtpRequired(false);
     const detail = [mcName ? `Minecraft: ${mcName}` : "", extraDetail || ""].filter(Boolean).join(" · ");
     if (ok) {
-      toast.success(`Secured ${identifier}`, {
+      const title = method.id === "totp" ? `Authenticator added for ${identifier}` : `Secured ${identifier}`;
+      toast.success(title, {
         id: toastIdRef.current,
         description: detail || "Completed successfully",
       });
-      addNotification(`Secured ${identifier}`, detail || "Completed successfully");
+      addNotification(title, detail || "Completed successfully");
     } else {
-      toast.error(`Failed to secure ${identifier}`, {
+      const title = method.id === "totp" ? "Failed to add authenticator" : `Failed to secure ${identifier}`;
+      toast.error(title, {
         id: toastIdRef.current,
         description: message,
       });
-      addNotification(`Failed to secure ${identifier}`, message);
+      addNotification(title, message);
     }
   }
 
@@ -143,7 +160,9 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
             const primary = data.summary?.primary_email;
             finish(
               true,
-              `Secured successfully${mcName ? ` — ${mcName}` : ""}.`,
+              method.id === "totp"
+                ? `Authenticator added${data.summary?.auth_secret ? " — secret saved to account" : ""}.`
+                : `Secured successfully${mcName ? ` — ${mcName}` : ""}.`,
               mcName,
               primary ? `Primary: ${primary}` : undefined,
             );
@@ -169,18 +188,25 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
       setResult({ ok: false, message: "Current password, security email, and recovery code are required." });
       return;
     }
+    if (method.id === "totp" && !totpAccountId) {
+      setResult({ ok: false, message: "Select a secured account first." });
+      return;
+    }
     setLoading(true);
     setResult(null);
     setOtpRequired(false);
 
-    const identifier = method.bulk
-      ? `${bulk.split("\n").map((l) => l.trim()).filter(Boolean).length} entries`
-      : email;
-    toastIdRef.current = toast.loading(`Securing ${identifier}…`, {
+    const totpSelected = totpAccounts.find((a) => a.account_id === totpAccountId);
+    const identifier = method.id === "totp"
+      ? (totpSelected?.ms_email || totpSelected?.mc_name || "account")
+      : method.bulk
+        ? `${bulk.split("\n").map((l) => l.trim()).filter(Boolean).length} entries`
+        : email;
+    toastIdRef.current = toast.loading(method.id === "totp" ? `Adding authenticator for ${identifier}…` : `Securing ${identifier}…`, {
       description: `Using ${method.title}`,
     });
 
-    if (method.id === "recovery" || method.id === "finish") {
+    if (method.id === "recovery" || method.id === "finish" || method.id === "totp") {
       setSteps(["Starting secure flow…"]);
       setCurrentStep("Starting secure flow…");
       setEarlyCreds(null);
@@ -194,7 +220,13 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
             new_password: passMode === "manual" ? manualPassword : null,
             primary_alias: primaryAlias.trim() || null,
           }
-        : {
+        : method.id === "totp"
+          ? {
+              account_id: totpAccountId,
+              enable_tfa: totpEnableTfa,
+              proxy: proxyChoice || null,
+            }
+          : {
             email,
             password,
             security_email: customSecurityEmail,
@@ -202,8 +234,13 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
             proxy: proxyChoice || null,
             primary_alias: primaryAlias.trim() || null,
           };
+      const endpoint = method.id === "recovery"
+        ? "/api/secure/recovery-flow"
+        : method.id === "totp"
+          ? "/api/secure/totp-flow"
+          : "/api/secure/finish-flow";
       try {
-        const res = await fetch(method.id === "recovery" ? "/api/secure/recovery-flow" : "/api/secure/finish-flow", {
+        const res = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...authHeaders() },
           body: JSON.stringify(body),
@@ -312,10 +349,62 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
           </div>
         ) : (
           <>
-            <div className="space-y-2">
-              <label className="block text-sm font-medium">Email</label>
-              <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30" required />
-            </div>
+            {method.id !== "totp" && (
+              <div className="space-y-2">
+                <label className="block text-sm font-medium">Email</label>
+                <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30" required />
+              </div>
+            )}
+            {method.id === "totp" && (
+              <>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium">Secured Account</label>
+                  <select
+                    value={totpAccountId}
+                    onChange={e => setTotpAccountId(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+                    required
+                  >
+                    <option value="">Select a secured account…</option>
+                    {totpAccounts.map((a) => (
+                      <option key={a.account_id} value={a.account_id}>
+                        {(a.mc_name || "—") + " — " + (a.ms_email || a.account_id)}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-muted-foreground">
+                    Uses the stored email, password, and security email. Microsoft will send a login OTP; enter it below when prompted.
+                  </p>
+                </div>
+                <label className="flex items-start gap-2 rounded-lg border border-border bg-background/40 px-4 py-3 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={totpEnableTfa}
+                    onChange={e => setTotpEnableTfa(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    Also enable the 2FA requirement
+                    <span className="block text-xs text-muted-foreground">
+                      Leave off to only add the authenticator as a login method.
+                    </span>
+                  </span>
+                </label>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium">Proxy</label>
+                  <select
+                    value={proxyChoice}
+                    onChange={e => setProxyChoice(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 font-mono text-xs outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
+                  >
+                    <option value="">Auto (assigned to email / proxy pool)</option>
+                    {proxyOptions.map((line, i) => (
+                      <option key={i} value={line}>{formatProxyOption(line, proxyLabels, proxyAssignments)}</option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
             {method.id === "recovery" && (
               <>
                 <div className="space-y-2">
@@ -502,7 +591,7 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
           <button type="button" onClick={onBack} className="rounded-lg border border-border bg-background/60 px-5 py-2.5 text-sm font-medium transition hover:bg-card">Cancel</button>
           <button type="submit" disabled={loading || otpRequired} className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-[--primary] to-[--accent] px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-[var(--shadow-glow)] transition hover:opacity-95 disabled:opacity-60">
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-            {loading ? "Securing…" : "Secure"}
+            {loading ? (method.id === "totp" ? "Working…" : "Securing…") : method.id === "totp" ? "Add Authenticator" : "Secure"}
           </button>
         </div>
       </form>
@@ -545,8 +634,14 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
       {summary && (
         <div className="mt-5 space-y-3 rounded-xl border border-[--accent]/40 bg-[--accent]/10 p-4">
           <div>
-            <p className="text-sm font-medium">Secure complete — final account summary</p>
-            <p className="text-xs text-muted-foreground">Save these credentials; the account is ready.</p>
+            <p className="text-sm font-medium">
+              {method.id === "totp" ? "Authenticator added — account summary" : "Secure complete — final account summary"}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {method.id === "totp"
+                ? "Save the authenticator secret; nothing else was changed."
+                : "Save these credentials; the account is ready."}
+            </p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {[

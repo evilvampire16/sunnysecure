@@ -4,12 +4,13 @@ from web.models import (
     RecoveryRequest,
     RecoveryFlowRequest,
     FinishFlowRequest,
+    TotpFlowRequest,
     OtpSubmitRequest,
     AccountCheckRequest,
     PasswordRequest,
     BulkRequest,
 )
-from securing.recovery_secure import recovery_secure
+from securing.recovery_secure import recovery_secure, add_totp_secure
 from securing.auth.check_locked import check_locked
 from securing.auth.account_status import lock_reason_from_check_api
 from securing.utils.security.recovery import check_recovery_code_valid
@@ -282,6 +283,59 @@ async def finish_existing_flow(body: FinishFlowRequest, user: str = Depends(requ
                     mc = res.get("minecraft")
                     mc_name = mc.get("name") if isinstance(mc, dict) else None
                 final = f"Finished — {mc_name}" if mc_name else "Finished"
+            if not steps or steps[-1] != final:
+                steps.append(final)
+
+    state["task"] = asyncio.create_task(_runner())
+    _FLOWS[flow_id] = state
+    return {"status": "pending", "flow_id": flow_id}
+
+
+@router.post("/api/secure/totp-flow")
+async def add_totp_flow(body: TotpFlowRequest, user: str = Depends(require_auth)):
+    account_id = (body.account_id or "").strip()
+    with DBConnection() as db:
+        row = db.get_secured_account(account_id)
+    if not row:
+        raise HTTPException(404, "Account not found.")
+    security_email = str(row.get("ms_security_email") or "").strip()
+    if not security_email or "@" not in security_email:
+        raise HTTPException(400, "Account has no stored security email.")
+
+    proxy = (body.proxy or "").strip() or None
+    if proxy and not validate_proxy_line(proxy):
+        raise HTTPException(400, "Invalid proxy format (need host:port:user:pass).")
+
+    _prune_flows()
+    flow_id = uuid.uuid4().hex
+    state = _new_flow_state()
+    provider = _OtpPrompt(state, security_email)
+
+    def _progress(message: str) -> None:
+        _make_progress(state)(message)
+
+    async def _runner() -> None:
+        try:
+            state["result"] = await add_totp_secure(
+                account_id,
+                proxy=proxy,
+                enable_tfa=bool(body.enable_tfa),
+                otp_provider=provider,
+                on_progress=_progress,
+            )
+        except Exception as exc:
+            state["error"] = f"{exc.__class__.__name__}: {exc}"
+        finally:
+            steps = state.setdefault("steps", [])
+            res = state.get("result")
+            if state.get("error"):
+                final = "Failed"
+            elif isinstance(res, dict) and res.get("totp_only"):
+                final = "Authenticator added"
+            elif isinstance(res, dict) and not res.get("failed"):
+                final = "Finished"
+            else:
+                final = "Failed"
             if not steps or steps[-1] != final:
                 steps.append(final)
 

@@ -481,6 +481,20 @@ class DBConnection:
 
         return data
 
+    def set_account_auth_secret(self, account_id: str, auth_secret: str) -> bool:
+        if not self.is_valid_account_id(account_id):
+            return False
+        self.cursor.execute(
+            """
+            UPDATE secured_accounts
+            SET ms_auth_secret = ?
+            WHERE account_id = ?
+            """,
+            (auth_secret, account_id),
+        )
+        self.conn.commit()
+        return True
+
     def set_account_validation(
         self,
         account_id: str,

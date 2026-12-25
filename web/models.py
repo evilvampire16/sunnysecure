@@ -30,6 +30,11 @@ class FinishFlowRequest(BaseModel):
     proxy: str | None = None
     primary_alias: str | None = None
 
+class TotpFlowRequest(BaseModel):
+    account_id: str
+    enable_tfa: bool = False
+    proxy: str | None = None
+
 class OtpSubmitRequest(BaseModel):
     code: str
 

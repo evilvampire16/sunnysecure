@@ -115,7 +115,7 @@ def _step(msg: str) -> None:
     logging.info(msg)
 
 
-async def startSecuringAccount(session: httpx.AsyncClient, email, device = None, code = None, recovery = True, ppft = None, rextra= None, command = False, embed_verify: bool = False, primary_alias: str | None = None, on_progress=None):
+async def startSecuringAccount(session: httpx.AsyncClient, email, device = None, code = None, recovery = True, ppft = None, rextra= None, command = False, embed_verify: bool = False, primary_alias: str | None = None, on_progress=None, totp_only: bool = False, totp_enable_tfa: bool = True, totp_account_id: str | None = None):
     # Handles the data to be displayed in embeds to discord
 
     def _progress(message: str) -> None:
@@ -251,6 +251,54 @@ async def startSecuringAccount(session: httpx.AsyncClient, email, device = None,
                 logging.exception("polish_host failed — continuing with existing cookies")
                 print("[!] - polish_host raised; continuing with existing cookies")
             print(f"[~] - Polished MSAAUTH")
+            if totp_only:
+                _progress(
+                    "Adding authenticator + enabling 2FA requirement…"
+                    if totp_enable_tfa
+                    else "Adding authenticator login method (2FA requirement off)…"
+                )
+                try:
+                    from securing.utils.security.add_authenticator import add_authenticator
+
+                    auth_secret = await add_authenticator(
+                        session, enable_tfa=totp_enable_tfa
+                    )
+                except Exception as exc:
+                    logging.exception("add_authenticator failed for %s", email)
+                    return _reject_failure(
+                        email,
+                        f"Failed to add authenticator: {format_exception_reason(exc)}",
+                        account,
+                        credentials_changed=False,
+                    )
+                if totp_account_id:
+                    try:
+                        with DBConnection() as db:
+                            db.set_account_auth_secret(totp_account_id, auth_secret)
+                    except Exception:
+                        logging.exception(
+                            "failed to save auth secret for %s", totp_account_id
+                        )
+                _progress(
+                    "Authenticator added — 2FA requirement enabled"
+                    if totp_enable_tfa
+                    else "Authenticator added — 2FA requirement left off"
+                )
+                mc_name = "No Minecraft"
+                if totp_account_id:
+                    try:
+                        with DBConnection() as db:
+                            row = db.get_secured_account(totp_account_id)
+                        if row:
+                            mc_name = row.get("mc_name") or mc_name
+                    except Exception:
+                        pass
+                return {
+                    "account_id": totp_account_id,
+                    "minecraft": {"name": mc_name},
+                    "totp_only": True,
+                    "auth_secret": auth_secret,
+                }
             # ReadTimeout / proxy flakes mid-secure are common. get_amc used to
             # wrap ConnectError in RuntimeError so this loop never retried, and
             # even when it did it reused the dead tunnel. Rotate sticky SSID.
