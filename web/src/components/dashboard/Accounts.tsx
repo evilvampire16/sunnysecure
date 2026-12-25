@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { useNotifications, authHeaders } from "./context";
 import type { EmailEntry, EmailMessage } from "./types";
-import { AccountSummaryPanel, PurchasesPanel, SkinHead } from "./AccountInsights";
+import { AccountSummaryPanel, PurchasesPanel, SecureLogPanel, SkinHead } from "./AccountInsights";
 
 export type Account = {
   account_id: string;
@@ -24,6 +24,7 @@ export type Account = {
   mc_uuid?: string;
   ms_account_created?: string;
   ms_orders?: any;
+  ms_secure_log?: any;
   secured_at: string;
   ms_security_email?: string;
   ms_password?: string;
@@ -998,6 +999,7 @@ export function AccountDetail({
       <div className="mb-4 space-y-4">
         <AccountSummaryPanel detail={detail as any} mcProfile={mcProfile} />
         <PurchasesPanel detail={detail as any} />
+        <SecureLogPanel detail={detail as any} />
       </div>
 
       <div style={{ display: "flex", gap: "1.25rem", flexWrap: "wrap" }}>

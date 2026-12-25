@@ -433,3 +433,96 @@ export function PurchasesPanel({ detail }: { detail: AnyRecord }) {
     </div>
   );
 }
+function logLabel(key: string): string {
+  const map: Record<string, string> = {
+    login_email: "Previous login email",
+    primary_email: "Previous primary email",
+    security_email: "Previous security email",
+    payment_cards: "Payment cards",
+    billing_addresses: "Billing addresses",
+    xbox_contact: "Xbox contact preferences",
+    aliases: "Aliases",
+    security_proofs: "Security proofs / passkeys",
+    federated_signins: "Federated sign-ins",
+    app_accesses: "App accesses",
+    devices: "Devices",
+    store_content_devices: "Store content devices",
+    has_phone_flag: "HasPhone flag",
+    phone_proofs_remaining: "Phone proofs remaining",
+    proofs_deleted: "Proofs deleted",
+    passkeys_removed: "Passkeys removed",
+    fido_removed: "FIDO keys removed",
+    has_sms_proof: "Has SMS proof",
+    xbox_contact_email: "Xbox contact email",
+  };
+  return map[key] || key.replace(/_/g, " ");
+}
+
+function logValueText(value: any): string {
+  if (value == null) return "—";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "string") return value || "—";
+  if (Array.isArray(value)) {
+    if (!value.length) return "None";
+    return value.map((v) => logValueText(v)).join(", ");
+  }
+  if (typeof value === "object") {
+    const parts = Object.entries(value)
+      .filter(([, v]) => v != null && v !== "")
+      .map(([k, v]) => `${logLabel(k)}: ${logValueText(v)}`);
+    return parts.length ? parts.join("; ") : "—";
+  }
+  return String(value);
+}
+
+export function SecureLogPanel({ detail }: { detail: AnyRecord }) {
+  const raw = detail.ms_secure_log;
+  const log: AnyRecord = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const groups: [string, AnyRecord][] = [
+    ["Previous information", log.previous || {}],
+    ["Removed / unlinked", log.removed || {}],
+    ["Updated", log.updated || {}],
+    ["Blocked", log.blocked || {}],
+    ["Failed", log.failed || {}],
+    ["Summary", log.summary || {}],
+  ].filter(([, obj]) => obj && typeof obj === "object" && Object.keys(obj).length > 0) as [string, AnyRecord][];
+
+  if (!groups.length) {
+    return (
+      <section className="rounded-lg border border-border bg-card p-4">
+        <h2 className="font-display text-lg font-semibold">Secure history</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          No previous information or removed-item log has been recorded for this account yet.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="space-y-3 rounded-lg border border-border bg-card p-4">
+      <div>
+        <h2 className="font-display text-lg font-semibold">Secure history</h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          Previous account details and everything removed or updated during securing.
+        </p>
+      </div>
+      <div className="space-y-3">
+        {groups.map(([title, obj]) => (
+          <div key={title} className="rounded-lg border border-border/70 bg-background/40 p-3">
+            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              {title}
+            </div>
+            <div className="space-y-1.5">
+              {Object.entries(obj).map(([key, value]) => (
+                <div key={key} className="grid gap-1 text-xs sm:grid-cols-[180px_minmax(0,1fr)]">
+                  <span className="text-muted-foreground">{logLabel(key)}</span>
+                  <span className="break-all text-foreground">{logValueText(value)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
