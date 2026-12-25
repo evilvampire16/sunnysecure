@@ -153,11 +153,11 @@ export function SkinHead({ profile, name, className, view = "bust", accountId }:
 
   const hash = skinUrl.split("/").filter(Boolean).pop()?.slice(0, 16) || "";
 
-  // Server-proxied angled 3D "bust" / "head" render from the live Mojang texture.
-  if (accountId && skinUrl && !renderFailed) {
+  // Server-proxied angled 3D "bust" render from the live Mojang texture.
+  if (view === "bust" && accountId && skinUrl && !renderFailed) {
     return (
       <img
-        src={`/api/accounts/${encodeURIComponent(accountId)}/minecraft-render/${view}?t=${encodeURIComponent(hash)}`}
+        src={`/api/accounts/${encodeURIComponent(accountId)}/minecraft-render/bust?t=${encodeURIComponent(hash)}`}
         alt={name || "Minecraft skin"}
         title={name || "Minecraft skin"}
         className={className}
