@@ -154,7 +154,9 @@ export function SkinHead({ profile, name, className }: { profile?: AnyRecord | n
       style={{
         backgroundImage: `url("${skinUrl}")`,
         backgroundSize: "800% 800%",
-        backgroundPosition: "-100% -100%",
+        // 64x64 skin sheet: face region is 8x8 at (8, 8).
+        // Percentage position = 8 / (64 - 8) = 14.2857%.
+        backgroundPosition: "14.2857% 14.2857%",
         backgroundRepeat: "no-repeat",
         imageRendering: "pixelated",
       }}
