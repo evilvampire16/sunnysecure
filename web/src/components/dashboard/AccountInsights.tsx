@@ -233,6 +233,13 @@ export function AccountSummaryPanel({ detail, mcProfile }: { detail: AnyRecord; 
   const family = parseJsonList(detail.ms_family);
   const mcName = String(detail.mc_name || "").trim();
   const hasMc = !!mcName && mcName !== "No Minecraft";
+  const secureSummary: AnyRecord =
+    detail.ms_secure_log && typeof detail.ms_secure_log === "object" && !Array.isArray(detail.ms_secure_log)
+      ? (detail.ms_secure_log.summary || {})
+      : {};
+  const createdIsEstimate =
+    secureSummary.account_created_is_exact === false ||
+    secureSummary.account_created_confidence === "estimate";
 
   const cardsData = [
     {
@@ -244,8 +251,12 @@ export function AccountSummaryPanel({ detail, mcProfile }: { detail: AnyRecord; 
     {
       icon: Calendar,
       label: "Account Created",
-      value: detail.ms_account_created ? formatDate(detail.ms_account_created) : "Not captured",
-      sub: `First purchase: ${firstPurchase}`,
+      value: detail.ms_account_created
+        ? `${formatDate(detail.ms_account_created)}${createdIsEstimate ? " (est.)" : ""}`
+        : "Not captured",
+      sub: createdIsEstimate
+        ? `On or before earliest purchase (${firstPurchase})`
+        : `First purchase: ${firstPurchase}`,
     },
     {
       icon: ShieldCheck,

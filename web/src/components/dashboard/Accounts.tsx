@@ -14,6 +14,7 @@ import { useNotifications, authHeaders } from "./context";
 import type { EmailEntry, EmailMessage } from "./types";
 import { AccountSummaryPanel, PurchasesPanel, SecureLogPanel, SkinHead } from "./AccountInsights";
 import { ProxyInfoPanel } from "./ProxyInfo";
+import { ExistingAccountActions } from "./ExistingAccountActions";
 
 export type Account = {
   account_id: string;
@@ -26,6 +27,7 @@ export type Account = {
   ms_account_created?: string;
   ms_orders?: any;
   ms_secure_log?: any;
+  ms_phones?: any;
   secured_at: string;
   ms_security_email?: string;
   ms_password?: string;
@@ -1002,6 +1004,7 @@ export function AccountDetail({
         <PurchasesPanel detail={detail as any} />
         <SecureLogPanel detail={detail as any} />
         <ProxyInfoPanel detail={detail as any} />
+        <ExistingAccountActions accountId={detail.account_id} />
       </div>
 
       <div style={{ display: "flex", gap: "1.25rem", flexWrap: "wrap" }}>
