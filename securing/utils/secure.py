@@ -499,7 +499,17 @@ async def secure(
         or owner_info.get("createdDate")
         or owner_info.get("memberSince")
         or owner_info.get("signupDate")
-        or ""
+        or owner_info.get("createdDateTime")
+    )
+    if not account_info["microsoft"]["account_created"] and orders:
+        try:
+            from securing.utils.ogi.get_orders import earliest_order_date
+
+            account_info["microsoft"]["account_created"] = earliest_order_date(orders)
+        except Exception:
+            pass
+    account_info["microsoft"]["account_created"] = (
+        account_info["microsoft"]["account_created"] or ""
     )
     account_info["microsoft"]["phones"] = (
         (contacts.get("msaPhones") or []) + (contacts.get("mmxPhones") or [])
