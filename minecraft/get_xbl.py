@@ -410,11 +410,18 @@ def _decode_xbl(access_token: str) -> dict | None:
 
     uhs = json_data[0].get("Item2", {}).get("DisplayClaims", {}).get("xui", [{}])[0].get("uhs")
     xsts = ""
+    xbox_xsts = ""
+    rp_tokens: dict[str, str] = {}
     gtg = None
     for item in json_data:
-        if item.get("Item1") == "rp://api.minecraftservices.com/":
-            xsts = item.get("Item2", {}).get("Token", "")
-        elif item.get("Item1") == "http://xboxlive.com":
+        rp = str(item.get("Item1") or "")
+        tok = str((item.get("Item2") or {}).get("Token") or "")
+        if rp and tok:
+            rp_tokens[rp] = tok
+        if rp == "rp://api.minecraftservices.com/":
+            xsts = tok
+        elif rp == "http://xboxlive.com":
+            xbox_xsts = tok
             xui = item.get("Item2", {}).get("DisplayClaims", {}).get("xui", [{}])[0]
             if xui:
                 gtg = xui.get("gtg")
@@ -422,7 +429,10 @@ def _decode_xbl(access_token: str) -> dict | None:
     if not uhs or not xsts:
         raise TransientMCError("decoded XBL token missing uhs/xsts")
 
-    return {"xbl": f"XBL3.0 x={uhs};{xsts}", "gtg": gtg}
+    out = {"xbl": f"XBL3.0 x={uhs};{xsts}", "gtg": gtg, "rp_tokens": rp_tokens}
+    if xbox_xsts:
+        out["xbl_xbox"] = f"XBL3.0 x={uhs};{xbox_xsts}"
+    return out
 
 
 def _token_from_response(resp: httpx.Response) -> str | None:

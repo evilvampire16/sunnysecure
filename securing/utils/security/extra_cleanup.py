@@ -13,6 +13,7 @@ Failures never abort securing.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -381,6 +382,40 @@ async def update_billing_address_emails(
     return {"found": len(valid), "updated": updated, "failed": failed, "already": already}
 
 
+async def _xbox_emerald_auth(session: httpx.AsyncClient) -> dict[str, str] | None:
+    """Get XBL3.0 token for Xbox web (emerald) APIs.
+
+    get_xbl returns per-relying-party XSTS tokens; emerald requires the
+    ``http://mp.microsoft.com/`` audience plus an ``ms-cv`` header.
+    """
+    try:
+        from minecraft.get_xbl import get_xbl
+        from securing.utils.secure import _minecraft_sso_client
+
+        xc = await _minecraft_sso_client(session)
+        try:
+            xbl = await get_xbl(xc)
+        finally:
+            await xc.aclose()
+    except Exception as exc:
+        log.warning("xbox emerald auth failed: %s", exc)
+        return None
+    if not isinstance(xbl, dict):
+        return None
+    token = (xbl.get("rp_tokens") or {}).get("http://mp.microsoft.com/")
+    xbl_xbox = str(xbl.get("xbl_xbox") or "")
+    uhs = ""
+    m = re.search(r"x=([^;]+);", xbl_xbox)
+    if m:
+        uhs = m.group(1)
+    if not token or not uhs:
+        return None
+    return {
+        "Authorization": f"XBL3.0 x={uhs};{token}",
+        "ms-cv": "autosecure.1",
+    }
+
+
 async def update_xbox_contact_preferences(
     session: httpx.AsyncClient,
     new_primary_email: str,
@@ -400,6 +435,11 @@ async def update_xbox_contact_preferences(
         "Referer": "https://www.xbox.com/en-GB/user/settings/contact-preferences",
         "x-ms-api-version": "1.0",
     }
+    emerald_auth = await _xbox_emerald_auth(session)
+    if not emerald_auth:
+        _progress(on_progress, "Xbox contact preferences: skipped (no Xbox web token)")
+        return {"updated": False, "error": "no xbox auth"}
+    headers.update(emerald_auth)
     try:
         get_resp = await session.get(url, headers=headers, follow_redirects=True)
     except Exception as exc:
