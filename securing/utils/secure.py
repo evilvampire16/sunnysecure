@@ -320,7 +320,8 @@ async def secure(
     # To auto update if you edit the config via command
     config = json.load(open("config/config.json", "r"))
     replace_alias = config["autosecure"]["replace_main_alias"] or bool(requested_primary_alias)
-    enable_2fa = config["autosecure"]["enable_2fa"]
+    enable_2fa = config["autosecure"].get("enable_2fa", False)
+    require_2fa = config["autosecure"].get("require_2fa", True)
     minecon = config["autosecure"]["minecon_mode"] and not command
     domain = config["domain"]
 
@@ -1197,12 +1198,20 @@ async def secure(
 
         # Add Authenticator
         if enable_2fa:
-            _progress("Adding authenticator 2FA…")
+            _progress(
+                "Adding authenticator + enabling 2FA requirement…"
+                if require_2fa
+                else "Adding authenticator login method (2FA requirement off)…"
+            )
             try:
-                auth = await add_authenticator(session)
+                auth = await add_authenticator(session, enable_tfa=require_2fa)
                 account_info["microsoft"]["auth_secret"] = auth
                 print(f"[+] - Added Authenticator ({auth})")
-                _progress("Authenticator 2FA: added")
+                _progress(
+                    "Authenticator 2FA: added (2FA requirement enabled)"
+                    if require_2fa
+                    else "Authenticator added (2FA requirement off)"
+                )
             except Exception as exc:
                 log.exception("add_authenticator failed")
                 print(f"[X] - Failed to add authenticator: {exc.__class__.__name__}: {exc}")

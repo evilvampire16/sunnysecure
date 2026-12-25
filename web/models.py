@@ -93,6 +93,7 @@ class BotStatusRequest(BaseModel):
 class AutosecureRequest(BaseModel):
     replace_main_alias: bool
     enable_2fa: bool
+    require_2fa: bool = True
     minecon_mode: bool
     check_hypixel_ban: bool | None = None
     check_donutsmp_ban: bool | None = None

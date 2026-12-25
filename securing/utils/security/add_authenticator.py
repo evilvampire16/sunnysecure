@@ -7,8 +7,8 @@ import re
 log = logging.getLogger("bot")
 
 
-async def add_authenticator(session: httpx.AsyncClient) -> str:
-    """Add Microsoft Authenticator TOTP proof and enable TFA. Returns secret key."""
+async def add_authenticator(session: httpx.AsyncClient, enable_tfa: bool = True) -> str:
+    """Add an authenticator TOTP proof. Optionally enable the 2FA requirement."""
     proof_add = await session.get(
         url="https://account.live.com/proofs/Add?mpsplit=2&apt=3&mkt=en-US"
     )
@@ -71,20 +71,23 @@ async def add_authenticator(session: httpx.AsyncClient) -> str:
             (verify.text or "")[:200],
         )
 
-    default_url = await session.get(url="https://account.live.com/proofs/EnableTfa")
-    enable_body = default_url.text or ""
-    enable_m = re.search(r'"EnableTfa"\s*:\s*"([^"]+)"', enable_body)
-    if enable_m:
-        enable_2fa = enable_m.group(1)
-        # Unescape JSON unicode if present
-        try:
-            enable_2fa = json.loads(f'"{enable_2fa}"')
-        except Exception:
-            pass
-        await session.get(url=enable_2fa)
+    if enable_tfa:
+        default_url = await session.get(url="https://account.live.com/proofs/EnableTfa")
+        enable_body = default_url.text or ""
+        enable_m = re.search(r'"EnableTfa"\s*:\s*"([^"]+)"', enable_body)
+        if enable_m:
+            enable_2fa = enable_m.group(1)
+            # Unescape JSON unicode if present
+            try:
+                enable_2fa = json.loads(f'"{enable_2fa}"')
+            except Exception:
+                pass
+            await session.get(url=enable_2fa)
+        else:
+            # Some accounts already have TFA toggled after AddVerifyTotp
+            log.warning("EnableTfa link missing — secret may still be valid")
+            print("[!] - EnableTfa link missing after AddVerifyTotp (continuing with secret)")
     else:
-        # Some accounts already have TFA toggled after AddVerifyTotp
-        log.warning("EnableTfa link missing — secret may still be valid")
-        print("[!] - EnableTfa link missing after AddVerifyTotp (continuing with secret)")
+        print("[~] - Added authenticator without enabling the 2FA requirement")
 
     return secret_key.lower()

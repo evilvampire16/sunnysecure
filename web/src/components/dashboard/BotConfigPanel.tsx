@@ -24,6 +24,7 @@ type BotConfigData = {
   autosecure: {
     replace_main_alias: boolean;
     enable_2fa: boolean;
+    require_2fa?: boolean;
     minecon_mode: boolean;
     reject?: {
       check_hypixel_ban?: boolean;
@@ -140,7 +141,7 @@ export function BotConfigPanel() {
   };
 
   const toggleAutosecure = async (
-    field: "replace_main_alias" | "enable_2fa" | "minecon_mode" | "check_hypixel_ban" | "check_donutsmp_ban",
+    field: "replace_main_alias" | "enable_2fa" | "require_2fa" | "minecon_mode" | "check_hypixel_ban" | "check_donutsmp_ban",
     val: boolean,
   ) => {
     if (!cfg) return;
@@ -160,6 +161,7 @@ export function BotConfigPanel() {
       body: JSON.stringify({
         replace_main_alias: nextAutosecure.replace_main_alias,
         enable_2fa: nextAutosecure.enable_2fa,
+        require_2fa: nextAutosecure.require_2fa !== false,
         minecon_mode: nextAutosecure.minecon_mode,
         check_hypixel_ban: !!nextAutosecure.reject?.check_hypixel_ban,
         check_donutsmp_ban: !!nextAutosecure.reject?.check_donutsmp_ban,
@@ -542,7 +544,7 @@ export function BotConfigPanel() {
               <div className={`flex items-center justify-between rounded-xl border border-border bg-background/30 px-4 py-3 transition ${cfg?.autosecure.minecon_mode ? "opacity-40 pointer-events-none" : ""}`}>
                 <div>
                   <p className="text-sm font-medium">Add Authenticator</p>
-                  <p className="text-xs text-muted-foreground">Add an authenticator and enables two-factor authentication on secured accounts.</p>
+                  <p className="text-xs text-muted-foreground">Add an authenticator login method (TOTP) to secured accounts.</p>
                 </div>
                 <button
                   onClick={() => toggleAutosecure("enable_2fa", !cfg?.autosecure.enable_2fa)}
@@ -550,6 +552,21 @@ export function BotConfigPanel() {
                   className={`relative h-6 w-11 rounded-full transition ${cfg?.autosecure.enable_2fa ? "bg-green-500" : "bg-zinc-600"}`}
                 >
                   <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${cfg?.autosecure.enable_2fa ? "translate-x-5" : "translate-x-0"}`} />
+                </button>
+              </div>
+              <div className={`flex items-center justify-between rounded-xl border border-border bg-background/30 px-4 py-3 transition ${
+                cfg?.autosecure.minecon_mode || !cfg?.autosecure.enable_2fa ? "opacity-40 pointer-events-none" : ""
+              }`}>
+                <div>
+                  <p className="text-sm font-medium">Require 2FA</p>
+                  <p className="text-xs text-muted-foreground">Also enable the two-factor authentication requirement at sign-in. Turn off to only add the authenticator as a login method.</p>
+                </div>
+                <button
+                  onClick={() => toggleAutosecure("require_2fa", !(cfg?.autosecure.require_2fa !== false))}
+                  disabled={cfg?.autosecure.minecon_mode || !cfg?.autosecure.enable_2fa}
+                  className={`relative h-6 w-11 rounded-full transition ${cfg?.autosecure.require_2fa !== false ? "bg-green-500" : "bg-zinc-600"}`}
+                >
+                  <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${cfg?.autosecure.require_2fa !== false ? "translate-x-5" : "translate-x-0"}`} />
                 </button>
               </div>
               <div className="flex items-center justify-between rounded-xl border border-border bg-background/30 px-4 py-3">

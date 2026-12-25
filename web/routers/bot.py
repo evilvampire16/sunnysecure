@@ -119,6 +119,7 @@ def set_autosecure(body: AutosecureRequest, user: str = Depends(require_auth)):
     auto = config.setdefault("autosecure", {})
     auto["replace_main_alias"] = body.replace_main_alias
     auto["enable_2fa"] = body.enable_2fa
+    auto["require_2fa"] = body.require_2fa
     auto["minecon_mode"] = body.minecon_mode
 
     reject = auto.setdefault("reject", {})

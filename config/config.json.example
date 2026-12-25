@@ -15,6 +15,7 @@
   "autosecure": {
     "replace_main_alias": true,
     "enable_2fa": false,
+    "require_2fa": true,
     "minecon_mode": false,
     "reject": {
       "family_locked": true,
