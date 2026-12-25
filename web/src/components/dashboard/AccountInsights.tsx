@@ -137,14 +137,40 @@ function CapeThumb({ url, alias }: { url?: string; alias: string }) {
 }
 
 export function SkinHead({ profile, name, className }: { profile?: AnyRecord | null; name?: string; className?: string }) {
+  const [bustFailed, setBustFailed] = useState(false);
   const skinUrl = profile?.skin_url ? String(profile.skin_url) : "";
-  if (!skinUrl) {
+  const uuid = profile?.uuid ? String(profile.uuid) : "";
+  useEffect(() => { setBustFailed(false); }, [uuid, skinUrl]);
+
+  if (!profile) {
+    return (
+      <div className={className} title={name || "Minecraft skin"} style={{ display: "grid", placeItems: "center" }}>
+        <Shirt className="h-10 w-10 text-muted-foreground/40" />
+      </div>
+    );
+  }
+
+  // "Bust" render: isometric half-body using the live Mojang texture.
+  if (uuid && skinUrl && !bustFailed) {
+    const hash = skinUrl.split("/").filter(Boolean).pop() || "";
     return (
       <img
-        src={`https://mc-heads.net/avatar/${encodeURIComponent(name || "MHF_Steve")}/128`}
+        src={`https://crafthead.net/bust/${encodeURIComponent(uuid)}?t=${encodeURIComponent(hash.slice(0, 16))}`}
         alt={name || "Minecraft skin"}
+        title={name || "Minecraft skin"}
         className={className}
+        draggable={false}
+        referrerPolicy="no-referrer"
+        onError={() => setBustFailed(true)}
       />
+    );
+  }
+
+  if (!skinUrl) {
+    return (
+      <div className={className} title={name || "Minecraft skin"} style={{ display: "grid", placeItems: "center" }}>
+        <Shirt className="h-10 w-10 text-muted-foreground/40" />
+      </div>
     );
   }
   return (
