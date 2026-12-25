@@ -1080,6 +1080,9 @@ async def secure(
                 session,
                 current_primary_email,
                 on_progress=on_progress,
+                security_email=(
+                    account_info.get("microsoft") or {}
+                ).get("security_email"),
             )
             account_info["microsoft"]["xbox_contact_email_updated"] = bool(
                 (xbox_result or {}).get("updated")

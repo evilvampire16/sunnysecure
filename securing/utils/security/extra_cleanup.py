@@ -382,7 +382,10 @@ async def update_billing_address_emails(
     return {"found": len(valid), "updated": updated, "failed": failed, "already": already}
 
 
-async def _xbox_emerald_auth(session: httpx.AsyncClient) -> dict[str, str] | None:
+async def _xbox_emerald_auth(
+    session: httpx.AsyncClient,
+    security_email: str | None = None,
+) -> dict[str, str] | None:
     """Get XBL3.0 token for Xbox web (emerald) APIs.
 
     get_xbl returns per-relying-party XSTS tokens; emerald requires the
@@ -394,7 +397,7 @@ async def _xbox_emerald_auth(session: httpx.AsyncClient) -> dict[str, str] | Non
 
         xc = await _minecraft_sso_client(session)
         try:
-            xbl = await get_xbl(xc)
+            xbl = await get_xbl(xc, security_email=security_email)
         finally:
             await xc.aclose()
     except Exception as exc:
@@ -420,6 +423,8 @@ async def update_xbox_contact_preferences(
     session: httpx.AsyncClient,
     new_primary_email: str,
     on_progress=None,
+    *,
+    security_email: str | None = None,
 ) -> dict:
     """Update Xbox contact preferences marketing email via Xbox emerald API."""
     new_email = (new_primary_email or "").strip()
@@ -435,7 +440,7 @@ async def update_xbox_contact_preferences(
         "Referer": "https://www.xbox.com/en-GB/user/settings/contact-preferences",
         "x-ms-api-version": "1.0",
     }
-    emerald_auth = await _xbox_emerald_auth(session)
+    emerald_auth = await _xbox_emerald_auth(session, security_email)
     if not emerald_auth:
         _progress(on_progress, "Xbox contact preferences: skipped (no Xbox web token)")
         return {"updated": False, "error": "no xbox auth"}

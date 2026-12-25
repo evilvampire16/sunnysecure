@@ -197,7 +197,12 @@ async def sync_existing_account(
         addr_res = await update_billing_address_emails(session, email, on_progress=on_progress)
         summary["billing_addresses_updated"] = (addr_res or {}).get("updated") or []
 
-        xbox_res = await update_xbox_contact_preferences(session, email, on_progress=on_progress)
+        xbox_res = await update_xbox_contact_preferences(
+            session,
+            email,
+            on_progress=on_progress,
+            security_email=row.get("ms_security_email"),
+        )
         summary["xbox_contact_updated"] = bool((xbox_res or {}).get("updated"))
 
         dev_res = await remove_store_content_devices(session, home_token, on_progress=on_progress)
