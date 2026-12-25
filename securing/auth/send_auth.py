@@ -125,10 +125,49 @@ async def send_auth(session: httpx.AsyncClient, email: str, proof: str = None) -
             )
             print(f"GetOneTimeCode: {gotc.status_code} {(gotc.text or '')[:400]}")
 
-            return {
+            otc_error = None
+            otc_state = None
+            try:
+                gotc_data = gotc.json()
+            except Exception:
+                gotc_data = None
+            if isinstance(gotc_data, dict):
+                otc_state = gotc_data.get("State", gotc_data.get("state"))
+                if otc_state is not None and int(otc_state) != 201:
+                    if int(otc_state) == 206:
+                        otc_error = (
+                            "Microsoft throttled the login code request (State 206). "
+                            "Choose a proxy / different IP and try again."
+                        )
+                    elif int(otc_state) == 203:
+                        otc_error = (
+                            "Microsoft login code flow expired (State 203). Try again."
+                        )
+                    elif int(otc_state) == 204:
+                        otc_error = (
+                            "Microsoft rejected the email confirmation for the login "
+                            "code (State 204)."
+                        )
+                    else:
+                        otc_error = (
+                            f"Microsoft did not send the login code (State {otc_state}). "
+                            "Try again or use a proxy."
+                        )
+            elif gotc.status_code >= 400:
+                otc_error = (
+                    f"Microsoft login code request failed (HTTP {gotc.status_code})."
+                )
+
+            result = {
                 "type": "email",
                 "response": email_info,
                 "ppft": flowtoken,
             }
+            if otc_state is not None:
+                result["otc_state"] = otc_state
+            if otc_error:
+                result["otc_error"] = otc_error
+                log.warning("send_auth: %s for %s", otc_error, email)
+            return result
 
     return email_info

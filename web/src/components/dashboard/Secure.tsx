@@ -361,7 +361,17 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
                   <label className="block text-sm font-medium">Secured Account</label>
                   <select
                     value={totpAccountId}
-                    onChange={e => setTotpAccountId(e.target.value)}
+                    onChange={e => {
+                      const id = e.target.value;
+                      setTotpAccountId(id);
+                      const acct = totpAccounts.find((a) => a.account_id === id);
+                      if (acct?.mc_name) {
+                        const match = Object.entries(proxyLabels).find(
+                          ([, label]) => (label || "").trim().toLowerCase() === acct.mc_name!.trim().toLowerCase(),
+                        );
+                        if (match) setProxyChoice(match[0]);
+                      }
+                    }}
                     className="w-full rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm outline-none transition focus:border-[--primary] focus:ring-2 focus:ring-[--primary]/30"
                     required
                   >
@@ -604,7 +614,7 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
           <summary className="cursor-pointer text-sm font-medium">
             Progress ({steps.length} step{steps.length === 1 ? "" : "s"})
           </summary>
-          <ol className="mt-3 max-h-64 space-y-2 overflow-y-auto pr-1 text-sm">
+          <ol className={`mt-3 space-y-2 pr-1 text-sm ${steps.length > 6 ? "max-h-64 overflow-y-auto" : ""}`}>
             {(steps.length ? steps : [currentStep || "Starting secure flow…"]).map((stepText, i, arr) => {
               const active = i === arr.length - 1 && (loading || otpRequired);
               return (

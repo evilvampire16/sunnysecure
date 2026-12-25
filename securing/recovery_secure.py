@@ -320,6 +320,9 @@ def _flowtoken_from_auth(info: dict) -> tuple[str | None, str | None]:
     if info.get("type") == "authenticator":
         return None, "Account requires Microsoft Authenticator — email OTP is not available for this login step."
 
+    if info.get("otc_error"):
+        return None, str(info["otc_error"])
+
     response = info.get("response") if isinstance(info.get("response"), dict) else info
     credentials = response.get("Credentials", {}) if isinstance(response, dict) else {}
     proofs = credentials.get("OtcLoginEligibleProofs")
