@@ -40,16 +40,16 @@ export function Sidebar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void })
 
   const navBody = (
     <>
-      <div className="flex h-16 items-center gap-2 px-6">
-        <span className="grid h-8 w-8 place-items-center rounded-md bg-gradient-to-br from-[--primary] to-[--accent] text-primary-foreground">
+      <div className="flex h-16 items-center gap-3 border-b border-border px-5">
+        <span className="grid h-8 w-8 place-items-center rounded-md border border-border bg-background text-primary">
           <Lock className="h-4 w-4" />
         </span>
         <span className="font-display text-lg font-bold tracking-tight">
-          Autosecure
+          AutoSecure
         </span>
       </div>
 
-      <nav className="mt-4 flex-1 space-y-1 px-3">
+      <nav className="mt-3 flex-1 space-y-1 px-3">
         {/* Overview first */}
         {items.slice(0, 1).map((item) => {
           const active = tab === item.id;
@@ -57,10 +57,10 @@ export function Sidebar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void })
             <button
               key={item.id}
               onClick={() => select(item.id)}
-              className={`group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
+              className={`group flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition ${
                 active
-                  ? "bg-gradient-to-r from-[--primary]/85 to-[--accent]/75 text-foreground shadow-sm border border-[--primary]/30"
-                  : "text-muted-foreground hover:bg-card/85 hover:text-foreground"
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
               }`}
             >
               <item.icon className={`h-4 w-4 ${active ? "text-[--primary]" : ""}`} />
@@ -77,10 +77,10 @@ export function Sidebar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void })
               setAccountsOpen((o) => !o);
               if (!accountsActive) select("accounts");
             }}
-            className={`group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
+            className={`group flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition ${
               accountsActive
-                ? "bg-gradient-to-r from-[--primary]/85 to-[--accent]/75 text-foreground shadow-sm border border-[--primary]/30"
-                : "text-muted-foreground hover:bg-card/85 hover:text-foreground"
+                ? "bg-muted text-foreground"
+                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
             }`}
           >
             <Users className={`h-4 w-4 ${accountsActive ? "text-[--primary]" : ""}`} />
@@ -98,8 +98,8 @@ export function Sidebar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void })
                 onClick={() => select("accounts")}
                 className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm transition ${
                   tab === "accounts"
-                    ? "bg-card/80 text-foreground font-medium"
-                    : "text-muted-foreground hover:bg-card/60 hover:text-foreground"
+                    ? "bg-muted text-foreground font-medium"
+                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                 }`}
               >
                 <Users className="h-3.5 w-3.5" />
@@ -109,8 +109,8 @@ export function Sidebar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void })
                 onClick={() => select("accounts-autobuy")}
                 className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm transition ${
                   tab === "accounts-autobuy"
-                    ? "bg-card/80 text-foreground font-medium"
-                    : "text-muted-foreground hover:bg-card/60 hover:text-foreground"
+                    ? "bg-muted text-foreground font-medium"
+                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                 }`}
               >
                 <ShoppingCart className="h-3.5 w-3.5" />
@@ -127,10 +127,10 @@ export function Sidebar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void })
             <button
               key={item.id}
               onClick={() => select(item.id)}
-              className={`group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
+              className={`group flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition ${
                 active
-                  ? "bg-gradient-to-r from-[--primary]/85 to-[--accent]/75 text-foreground shadow-sm border border-[--primary]/30"
-                  : "text-muted-foreground hover:bg-card/85 hover:text-foreground"
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
               }`}
             >
               <item.icon className={`h-4 w-4 ${active ? "text-[--primary]" : ""}`} />
@@ -144,7 +144,7 @@ export function Sidebar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void })
       <div className="border-t border-border p-3">
         <button
           onClick={signOut}
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground transition hover:bg-card/60 hover:text-foreground"
+          className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
         >
           <LogOut className="h-4 w-4" />
           Sign out
@@ -158,28 +158,28 @@ export function Sidebar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void })
       <button
         onClick={() => setMobileOpen(true)}
         aria-label="Open menu"
-        className="fixed left-3 top-3 z-30 grid h-10 w-10 place-items-center rounded-lg border border-border bg-card/80 text-muted-foreground backdrop-blur transition hover:text-foreground md:hidden"
+        className="fixed left-3 top-3 z-30 grid h-10 w-10 place-items-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:text-foreground md:hidden"
       >
         <Menu className="h-5 w-5" />
       </button>
 
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm md:hidden"
+          className="fixed inset-0 z-40 bg-black/75 md:hidden"
           onClick={() => setMobileOpen(false)}
           aria-hidden
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-border bg-card/95 backdrop-blur transition-transform duration-200 md:sticky md:top-0 md:z-auto md:h-screen md:translate-x-0 md:bg-card/40 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-border bg-card transition-transform duration-200 md:sticky md:top-0 md:z-auto md:h-screen md:translate-x-0 ${
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
         <button
           onClick={() => setMobileOpen(false)}
           aria-label="Close menu"
-          className="absolute right-3 top-4 grid h-8 w-8 place-items-center rounded-lg text-muted-foreground transition hover:text-foreground md:hidden"
+          className="absolute right-3 top-4 grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition hover:text-foreground md:hidden"
         >
           <X className="h-4 w-4" />
         </button>

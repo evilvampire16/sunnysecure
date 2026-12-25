@@ -1,7 +1,7 @@
 export type AnimationType = "starfield" | "aurora" | "particles" | "rain" | "waves" | "none";
 
 export type InterfaceFont =
-  | "Inter" | "Manrope" | "Poppins" | "Space Grotesk" | "Outfit"
+  | "IBM Plex Sans" | "Inter" | "Manrope" | "Poppins" | "Space Grotesk" | "Outfit"
   | "Sora" | "Plus Jakarta Sans" | "DM Sans" | "Figtree"
   | "system-ui" | "serif";
 
@@ -31,6 +31,7 @@ export interface ThemePreset {
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
+  { id: "ammeter", name: "Ammeter", primaryHue: 68, accentHue: 155, saturation: 85, bgLightness: 11 },
   { id: "ocean",               name: "Ocean",               primaryHue: 200, accentHue: 183, saturation: 100, bgLightness: 12 },
   { id: "sunset",              name: "Sunset",              primaryHue: 25,  accentHue: 345, saturation: 100, bgLightness: 10 },
   { id: "void",                name: "Void",                primaryHue: 280, accentHue: 260, saturation: 100, bgLightness: 8  },
@@ -45,15 +46,15 @@ export const THEME_PRESETS: ThemePreset[] = [
 ];
 
 export const DEFAULT_SETTINGS: ThemeSettings = {
-  themeId: "ocean",
-  primaryHue: 200,
-  accentHue: 183,
-  saturation: 100,
-  bgLightness: 12,
-  interfaceFont: "Inter",
-  monoFont: "JetBrains Mono",
+  themeId: "ammeter",
+  primaryHue: 68,
+  accentHue: 155,
+  saturation: 85,
+  bgLightness: 11,
+  interfaceFont: "IBM Plex Sans",
+  monoFont: "IBM Plex Mono",
   textSize: 100,
-  animation: "starfield",
+  animation: "none",
 };
 
 const STORAGE_KEY = "autosecure-theme";
@@ -72,7 +73,7 @@ export function saveSettings(s: ThemeSettings) {
 }
 
 // Defaults are already loaded via <link> tags in the root route head
-const loadedFonts = new Set<string>(["Inter", "Space Grotesk", "JetBrains Mono"]);
+const loadedFonts = new Set<string>(["IBM Plex Sans", "IBM Plex Mono", "Archivo"]);
 
 function loadGoogleFont(font: string) {
   if (!font || ["system-ui", "serif", "monospace"].includes(font) || loadedFonts.has(font)) return;
@@ -92,30 +93,24 @@ export function applySettings(s: ThemeSettings) {
 
   const ph = s.primaryHue;
   const ah = s.accentHue;
-  root.style.setProperty("--primary",       `oklch(0.7 ${(0.22 * sat).toFixed(3)} ${ph})`);
-  root.style.setProperty("--primary-glow",  `oklch(0.78 ${(0.18 * sat).toFixed(3)} ${(ph + 15) % 360})`);
-  root.style.setProperty("--accent",        `oklch(0.78 ${(0.16 * sat).toFixed(3)} ${ah})`);
-  root.style.setProperty("--accent-glow",   `oklch(0.85 ${(0.14 * sat).toFixed(3)} ${ah})`);
-  root.style.setProperty("--background",    `oklch(${bgL.toFixed(3)} ${(0.025 * sat).toFixed(3)} ${ph})`);
-  root.style.setProperty("--card",          `oklch(${clamp(bgL + 0.05, 0, 1).toFixed(3)} ${(0.03 * sat).toFixed(3)} ${ph})`);
-  root.style.setProperty("--muted",         `oklch(${clamp(bgL + 0.09, 0, 1).toFixed(3)} ${(0.025 * sat).toFixed(3)} ${ph})`);
-  root.style.setProperty("--muted-foreground", `oklch(${clamp(bgL + 0.54, 0, 1).toFixed(3)} 0.02 ${ph})`);
-  root.style.setProperty("--border",        `oklch(${clamp(bgL + 0.14, 0, 1).toFixed(3)} ${(0.04 * sat).toFixed(3)} ${ph} / 60%)`);
-  root.style.setProperty("--shadow-glow",   `0 0 60px -10px oklch(0.7 ${(0.22 * sat).toFixed(3)} ${ph} / 60%)`);
-  root.style.setProperty("--shadow-glow-accent", `0 0 60px -10px oklch(0.78 ${(0.16 * sat).toFixed(3)} ${ah} / 60%)`);
-  root.style.setProperty("--gradient-hero", `linear-gradient(135deg, oklch(0.7 ${(0.22 * sat).toFixed(3)} ${ph}) 0%, oklch(0.78 ${(0.16 * sat).toFixed(3)} ${ah}) 100%)`);
-  root.style.setProperty(
-    "--gradient-text",
-    `linear-gradient(90deg, oklch(0.78 ${(0.18 * sat).toFixed(3)} ${(ph + 15) % 360}), oklch(0.85 ${(0.14 * sat).toFixed(3)} ${ah}))`
-  );
-  root.style.setProperty(
-    "--body-bg",
-    `radial-gradient(ellipse 80% 50% at 50% -10%, oklch(0.35 ${(0.18 * sat).toFixed(3)} ${ph} / 35%), transparent 60%), radial-gradient(ellipse 60% 40% at 80% 100%, oklch(0.35 ${(0.15 * sat).toFixed(3)} ${ah} / 25%), transparent 60%)`
-  );
-  root.style.setProperty(
-    "--gradient-radial",
-    `radial-gradient(60% 50% at 50% 20%, oklch(0.35 ${(0.18 * sat).toFixed(3)} ${ph} / 35%) 0%, transparent 70%)`
-  );
+  root.style.setProperty("--primary",       `oklch(0.78 ${(0.15 * sat).toFixed(3)} ${ph})`);
+  root.style.setProperty("--primary-foreground", `oklch(0.16 0.01 ${ph})`);
+  root.style.setProperty("--primary-glow",  `var(--primary)`);
+  root.style.setProperty("--accent",        `oklch(0.73 ${(0.12 * sat).toFixed(3)} ${ah})`);
+  root.style.setProperty("--accent-foreground", `oklch(0.15 0.01 ${ah})`);
+  root.style.setProperty("--accent-glow",   `var(--accent)`);
+  root.style.setProperty("--background",    `oklch(${bgL.toFixed(3)} 0.004 75)`);
+  root.style.setProperty("--card",          `oklch(${clamp(bgL + 0.04, 0, 1).toFixed(3)} 0.005 75)`);
+  root.style.setProperty("--muted",         `oklch(${clamp(bgL + 0.095, 0, 1).toFixed(3)} 0.006 75)`);
+  root.style.setProperty("--muted-foreground", `oklch(${clamp(bgL + 0.54, 0, 1).toFixed(3)} 0.01 80)`);
+  root.style.setProperty("--border",        `oklch(${clamp(bgL + 0.165, 0, 1).toFixed(3)} 0.008 75)`);
+  root.style.setProperty("--ring",          `oklch(0.78 ${(0.15 * sat).toFixed(3)} ${ph})`);
+  root.style.setProperty("--shadow-glow",   "none");
+  root.style.setProperty("--shadow-glow-accent", "none");
+  root.style.setProperty("--gradient-hero", "var(--primary)");
+  root.style.setProperty("--gradient-text", "var(--foreground)");
+  root.style.setProperty("--body-bg", "none");
+  root.style.setProperty("--gradient-radial", "none");
 
   const fontSans =
     s.interfaceFont === "system-ui" ? "system-ui, sans-serif"

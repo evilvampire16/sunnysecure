@@ -136,8 +136,10 @@ async def send_auth(session: httpx.AsyncClient, email: str, proof: str = None) -
                 if otc_state is not None and int(otc_state) != 201:
                     if int(otc_state) == 206:
                         otc_error = (
-                            "Microsoft throttled the login code request (State 206). "
-                            "Choose a proxy / different IP and try again."
+                            "Microsoft temporarily blocked email login codes for this "
+                            "account (State 206 — too many code requests). Switching "
+                            "proxies won't bypass this. Wait ~15–30 minutes, then try "
+                            "once; avoid repeated attempts."
                         )
                     elif int(otc_state) == 203:
                         otc_error = (

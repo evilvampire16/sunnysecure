@@ -49,9 +49,8 @@ export function DashboardShell({ tab }: { tab: Tab }) {
 
   return (
     <NotificationContext.Provider value={{ notifications, addNotification, clearNotifications }}>
-      <div className="relative min-h-screen">
-        <div className="pointer-events-none absolute inset-0 grid-bg" aria-hidden />
-        <div className="relative flex min-h-screen">
+      <div className="min-h-screen">
+        <div className="flex min-h-screen">
           <Sidebar tab={tab} setTab={setTab} />
           <div className="flex min-w-0 flex-1 flex-col">
             <Topbar />
