@@ -213,6 +213,119 @@ def autobuy_accounts(user: str = Depends(require_auth)):
         return db.get_autobuy_secured_accounts()
 
 
+@router.get("/api/accounts/{account_id}/minecraft-profile")
+async def account_minecraft_profile(account_id: str, user: str = Depends(require_auth)):
+    """Live Minecraft skin/cape texture info for the account viewer."""
+    with DBConnection() as db:
+        row = db.get_secured_account(account_id)
+    if not row:
+        raise HTTPException(404, detail="Account not found.")
+
+    name = (row.get("mc_name") or "").strip()
+    uuid = (row.get("mc_uuid") or "").strip()
+    ssid = (row.get("mc_ssid") or "").strip()
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        if ssid and ssid != "false":
+            try:
+                resp = await client.get(
+                    "https://api.minecraftservices.com/minecraft/profile",
+                    headers={"Authorization": f"Bearer {ssid}"},
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    skins = [
+                        {
+                            "url": str(s.get("url") or "").replace("http://", "https://"),
+                            "state": s.get("state") or "",
+                            "variant": str(s.get("variant") or "").upper(),
+                        }
+                        for s in (data.get("skins") or [])
+                        if isinstance(s, dict) and s.get("url")
+                    ]
+                    capes = [
+                        {
+                            "alias": c.get("alias") or c.get("id") or "Cape",
+                            "state": c.get("state") or "",
+                            "url": str(c.get("url") or "").replace("http://", "https://"),
+                        }
+                        for c in (data.get("capes") or [])
+                        if isinstance(c, dict)
+                    ]
+                    active_skin = next((s for s in skins if s.get("state") == "ACTIVE"), skins[0] if skins else None)
+                    return {
+                        "name": data.get("name") or name,
+                        "uuid": data.get("id") or uuid,
+                        "skin_url": active_skin["url"] if active_skin else None,
+                        "model": "slim" if active_skin and active_skin.get("variant") == "SLIM" else "default",
+                        "capes": capes,
+                    }
+            except Exception as exc:
+                log.debug("live MC profile failed for %s: %s", account_id, exc.__class__.__name__)
+
+        if name and not uuid:
+            try:
+                lookup = await client.get(
+                    f"https://api.mojang.com/users/profiles/minecraft/{name}"
+                )
+                if lookup.status_code == 200:
+                    uuid = str((lookup.json() or {}).get("id") or "")
+            except Exception:
+                pass
+
+        if uuid:
+            try:
+                prof = await client.get(
+                    f"https://sessionserver.mojang.com/session/minecraft/profile/{uuid}"
+                )
+                if prof.status_code == 200:
+                    pdata = prof.json()
+                    import base64
+                    textures = {}
+                    for prop in pdata.get("properties") or []:
+                        if prop.get("name") == "textures" and prop.get("value"):
+                            try:
+                                textures = json.loads(base64.b64decode(prop["value"]).decode("utf-8"))
+                            except Exception:
+                                textures = {}
+                            break
+                    tex = textures.get("textures") or {}
+                    skin = tex.get("SKIN") or {}
+                    cape = tex.get("CAPE") or {}
+                    skin_url = str(skin.get("url") or "").replace("http://", "https://") or None
+                    cape_url = str(cape.get("url") or "").replace("http://", "https://") or None
+                    model = "slim" if str((skin.get("metadata") or {}).get("model") or "").lower() == "slim" else "default"
+                    capes = []
+                    if cape_url:
+                        capes.append({"alias": "Active Cape", "state": "ACTIVE", "url": cape_url})
+                    stored_capes = [c.strip() for c in str(row.get("mc_capes") or "").split(",") if c.strip()]
+                    if not capes and stored_capes and stored_capes != ["No capes"]:
+                        capes = [{"alias": c, "state": "STORED", "url": None} for c in stored_capes]
+                    return {
+                        "name": pdata.get("name") or name,
+                        "uuid": pdata.get("id") or uuid,
+                        "skin_url": skin_url,
+                        "model": model,
+                        "capes": capes,
+                    }
+            except Exception as exc:
+                log.debug("session server MC profile failed for %s: %s", account_id, exc.__class__.__name__)
+
+    stored_capes = [c.strip() for c in str(row.get("mc_capes") or "").split(",") if c.strip()]
+    capes = (
+        [{"alias": c, "state": "STORED", "url": None} for c in stored_capes]
+        if stored_capes and stored_capes != ["No capes"]
+        else []
+    )
+    return {
+        "name": name or None,
+        "uuid": uuid or None,
+        "skin_url": None,
+        "model": "auto-detect",
+        "capes": capes,
+    }
+
+
 @router.post("/api/accounts/bulk-delete")
 def bulk_delete_accounts(body: BulkDeleteRequest, user: str = Depends(require_auth)):
     ids = [aid.strip() for aid in body.account_ids if aid and aid.strip()]

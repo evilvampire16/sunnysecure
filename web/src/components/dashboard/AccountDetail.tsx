@@ -258,6 +258,7 @@ function GameStatsSection({ accountId, mcName }: { accountId: string; mcName?: s
 
 export function AccountDetail({ account, onBack }: { account: Account; onBack: () => void }) {
   const [detail, setDetail] = useState<Account>(account);
+  const [mcProfile, setMcProfile] = useState<any>(null);
   const [emails, setEmails] = useState<EmailEntry[]>([]);
   const [showMail, setShowMail] = useState(false);
   const [selectedMsg, setSelectedMsg] = useState<EmailMessage | null>(null);
@@ -294,6 +295,10 @@ export function AccountDetail({ account, onBack }: { account: Account; onBack: (
     fetch(`/api/accounts/${account.account_id}`, { headers: authHeaders() })
       .then(r => r.json())
       .then(data => setDetail({ ...account, ...data }))
+      .catch(() => {});
+    fetch(`/api/accounts/${account.account_id}/minecraft-profile`, { headers: authHeaders() })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => { if (data) setMcProfile(data); })
       .catch(() => {});
     fetch("/api/config", { headers: authHeaders() })
       .then(r => r.json())
@@ -376,15 +381,24 @@ export function AccountDetail({ account, onBack }: { account: Account; onBack: (
 
       <div className="db-detail-top">
         <div className="db-skin-viewer-card" ref={skinRef}>
-          {skinSize && (
-          <ReactSkinview3d
-            key={`${detail.mc_uuid || ""}-${detail.mc_name || ""}`}
-            skinUrl={`https://mc-heads.net/skin/${encodeURIComponent(detail.mc_uuid || detail.mc_name || "MHF_Steve")}`}
-            capeUrl={detail.mc_capes && !/^no capes$/i.test(detail.mc_capes) && (detail.mc_uuid || detail.mc_name) ? `https://mc-heads.net/cape/${encodeURIComponent(detail.mc_uuid || detail.mc_name)}` : undefined}
-            width={skinSize.width}
-            height={skinSize.height}
-          />
-          )}
+          {skinSize && (() => {
+            const activeCape = Array.isArray(mcProfile?.capes)
+              ? mcProfile.capes.find((c: any) => String(c?.state || "").toUpperCase() === "ACTIVE" && c?.url)?.url
+              : null;
+            const skinUrl = mcProfile?.skin_url
+              || `https://mc-heads.net/skin/${encodeURIComponent(detail.mc_uuid || detail.mc_name || "MHF_Steve")}`;
+            const viewerModel = mcProfile?.model === "slim" ? "slim" : mcProfile?.model === "default" ? "default" : "auto-detect";
+            return (
+              <ReactSkinview3d
+                key={`${skinUrl}-${viewerModel}-${activeCape || ""}`}
+                skinUrl={skinUrl}
+                capeUrl={activeCape || undefined}
+                width={skinSize.width}
+                height={skinSize.height}
+                options={{ model: viewerModel } as any}
+              />
+            );
+          })()}
         </div>
 
         <div className="db-detail-info-card">
@@ -488,7 +502,7 @@ export function AccountDetail({ account, onBack }: { account: Account; onBack: (
       </div>
 
       <div className="mb-4 space-y-4">
-        <AccountSummaryPanel detail={detail as any} />
+        <AccountSummaryPanel detail={detail as any} mcProfile={mcProfile} />
         <PurchasesPanel detail={detail as any} />
       </div>
 

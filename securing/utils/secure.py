@@ -19,6 +19,7 @@ from securing.utils.ogi.get_contacts import get_contacts
 from securing.utils.ogi.get_devices import get_devices
 from securing.utils.ogi.get_family import get_family
 from securing.utils.ogi.get_cards import get_cards
+from securing.utils.ogi.get_orders import get_orders
 
 from securing.utils.cookies.get_cookies import get_cookies
 from securing.utils.cookies.get_amrp import get_amrp
@@ -426,6 +427,11 @@ async def secure(
     devices = await get_devices(session, verification_tokens["home"])
     cards = await get_cards(session, verification_tokens["home"])
     contacts = await get_contacts(session, verification_tokens["home"])
+    try:
+        orders = await get_orders(session, verification_tokens.get("home"))
+    except Exception as exc:
+        log.warning("get_orders soft-fail: %s", exc)
+        orders = []
 
     owner_info = await get_owner_info(session, verification_tokens["profile"])
     if not isinstance(owner_info, dict):
@@ -501,12 +507,14 @@ async def secure(
     account_info["microsoft"]["family"] = family.get("members") or family.get("Members") or []
     account_info["microsoft"]["devices"] = devices.get("devices") or []
     account_info["microsoft"]["cards"] = cards.get("paymentInstruments") or []
+    account_info["microsoft"]["orders"] = orders if isinstance(orders, list) else []
     account_info["microsoft"]["subscriptions"] = {
         "active":     subscriptions.get("active") or [],
         "canceled":   subscriptions.get("canceled") or [],
         "commercial": subscriptions.get("commercial") or [],
     }
     _subs = account_info["microsoft"]["subscriptions"]
+    _progress(f"Purchase history: found {len(account_info['microsoft']['orders'])} transaction(s)")
     _progress(
         "Purchases/subscriptions recorded: "
         f"{len(_subs['active'])} active, {len(_subs['canceled'])} canceled, "

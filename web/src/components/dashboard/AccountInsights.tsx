@@ -28,17 +28,21 @@ function formatDate(value: unknown): string {
   return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
-function formatPrice(value: unknown): string {
+function formatPrice(value: unknown, currency?: unknown): string {
   if (value == null || value === "") return "—";
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return "—";
-    return `$${value.toFixed(2)}`;
+    if (value === 0) return "Free";
+    const cur = String(currency || "").toUpperCase();
+    if (!cur || cur === "USD") return `$${value.toFixed(2)}`;
+    return `${cur} ${value.toFixed(2)}`;
   }
   const s = String(value).trim();
   if (!s) return "—";
+  if (/free/i.test(s)) return "Free";
   if (/^[$€£¥]/.test(s)) return s;
   const n = Number(s);
-  if (!Number.isNaN(n) && Number.isFinite(n)) return `$${n.toFixed(2)}`;
+  if (!Number.isNaN(n) && Number.isFinite(n)) return formatPrice(n, currency);
   return s;
 }
 
@@ -48,7 +52,7 @@ function pricePaidFor(item: AnyRecord): string {
     "totalAmount", "total_amount", "transactionAmount", "amount", "price", "unitPrice",
   ];
   for (const key of directKeys) {
-    if (item[key] != null && item[key] !== "") return formatPrice(item[key]);
+    if (item[key] != null && item[key] !== "") return formatPrice(item[key], item.currency || item.currencyCode);
   }
   for (const nestedKey of ["payment", "transaction", "purchase", "billing", "order"]) {
     const nested = item[nestedKey];
@@ -63,8 +67,8 @@ function pricePaidFor(item: AnyRecord): string {
 
 function purchaseDateFor(item: AnyRecord): string {
   const keys = [
-    "purchaseDate", "purchase_date", "transactionDate", "transaction_date",
-    "orderDate", "createdDate", "startDate", "date",
+    "date", "purchaseDate", "purchase_date", "transactionDate", "transaction_date",
+    "orderDate", "localSubmittedDate", "createdDate", "startDate",
   ];
   for (const key of keys) {
     if (item[key]) return formatDate(item[key]);
@@ -99,11 +103,12 @@ function nameChangeStatus(raw: unknown): string {
   return text;
 }
 
-export function AccountSummaryPanel({ detail }: { detail: AnyRecord }) {
+export function AccountSummaryPanel({ detail, mcProfile }: { detail: AnyRecord; mcProfile?: AnyRecord | null }) {
   const active = parseJsonList(detail.ms_subscriptions_active);
   const canceled = parseJsonList(detail.ms_subscriptions_canceled);
   const commercial = parseJsonList(detail.ms_subscriptions_commercial);
-  const purchases = [...active, ...canceled, ...commercial];
+  const orders = parseJsonList(detail.ms_orders);
+  const purchases = orders.length ? orders : [...active, ...canceled, ...commercial];
   const dates = purchases
     .map((p) => p.startDate || p.purchaseDate || p.date)
     .filter(Boolean)
@@ -112,10 +117,14 @@ export function AccountSummaryPanel({ detail }: { detail: AnyRecord }) {
     .sort((a, b) => a.getTime() - b.getTime());
   const firstPurchase = dates.length ? formatDate(dates[0]) : "—";
 
+  const profileCapes: AnyRecord[] = Array.isArray(mcProfile?.capes) ? mcProfile!.capes : [];
   const capesRaw = String(detail.mc_capes || "").trim();
-  const capes = capesRaw && !/^no capes$/i.test(capesRaw)
+  const storedCapeNames = capesRaw && !/^no capes$/i.test(capesRaw)
     ? capesRaw.split(",").map((c) => c.trim()).filter(Boolean)
     : [];
+  const capes = profileCapes.length
+    ? profileCapes.map((c) => ({ alias: String(c.alias || "Cape"), state: String(c.state || ""), url: c.url ? String(c.url) : "" }))
+    : storedCapeNames.map((name) => ({ alias: name, state: "", url: "" }));
   const devices = parseJsonList(detail.ms_devices);
   const cards = parseJsonList(detail.ms_cards);
   const family = parseJsonList(detail.ms_family);
@@ -156,7 +165,7 @@ export function AccountSummaryPanel({ detail }: { detail: AnyRecord }) {
     {
       icon: Shirt,
       label: "Capes",
-      value: capes.length ? capes.join(", ") : "None",
+      value: capes.length ? capes.map((c) => c.alias).join(", ") : "None",
       sub: detail.secured_at ? `Secured: ${formatDate(detail.secured_at)}` : "",
     },
   ];
@@ -181,18 +190,45 @@ export function AccountSummaryPanel({ detail }: { detail: AnyRecord }) {
           </div>
         ))}
       </div>
+      {capes.length > 0 && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {capes.map((cape, idx) => (
+            <div key={`${cape.alias}-${idx}`} className="flex items-center gap-2 rounded-lg border border-border bg-background/40 px-2.5 py-2">
+              <div className="grid h-10 w-8 place-items-center overflow-hidden rounded border border-border/60 bg-background/60">
+                {cape.url ? (
+                  <img src={cape.url} alt={cape.alias} className="h-full w-full object-contain" />
+                ) : (
+                  <Shirt className="h-4 w-4 text-muted-foreground" />
+                )}
+              </div>
+              <div>
+                <div className="text-xs font-medium text-foreground">{cape.alias}</div>
+                {cape.state && (
+                  <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{cape.state.toLowerCase()}</div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-type PurchaseRow = { item: AnyRecord; status: "Active" | "Canceled" | "Commercial" };
+type PurchaseRow = { item: AnyRecord; status: string };
 
 export function PurchasesPanel({ detail }: { detail: AnyRecord }) {
-  const rows = useMemo<PurchaseRow[]>(() => [
-    ...parseJsonList(detail.ms_subscriptions_active).map((item) => ({ item, status: "Active" as const })),
-    ...parseJsonList(detail.ms_subscriptions_canceled).map((item) => ({ item, status: "Canceled" as const })),
-    ...parseJsonList(detail.ms_subscriptions_commercial).map((item) => ({ item, status: "Commercial" as const })),
-  ], [detail.ms_subscriptions_active, detail.ms_subscriptions_canceled, detail.ms_subscriptions_commercial]);
+  const rows = useMemo<PurchaseRow[]>(() => {
+    const orders = parseJsonList(detail.ms_orders);
+    if (orders.length) {
+      return orders.map((item) => ({ item, status: String(item.status || "Completed") }));
+    }
+    return [
+      ...parseJsonList(detail.ms_subscriptions_active).map((item) => ({ item, status: "Active" })),
+      ...parseJsonList(detail.ms_subscriptions_canceled).map((item) => ({ item, status: "Canceled" })),
+      ...parseJsonList(detail.ms_subscriptions_commercial).map((item) => ({ item, status: "Commercial" })),
+    ];
+  }, [detail.ms_orders, detail.ms_subscriptions_active, detail.ms_subscriptions_canceled, detail.ms_subscriptions_commercial]);
 
   const productIds = useMemo(
     () => Array.from(new Set(rows.map((r) => String(r.item.productId || "")).filter((id) => id && id.length <= 80))),
@@ -243,11 +279,12 @@ export function PurchasesPanel({ detail }: { detail: AnyRecord }) {
           {rows.map(({ item, status }, idx) => {
             const pid = String(item.productId || "");
             const meta = catalog[pid];
-            const name = String(item.title || item.productName || meta?.title || pid || "Unknown purchase");
+            const name = String(item.name || item.title || item.productName || item.localTitle || meta?.title || pid || "Unknown purchase");
             const image = meta?.image ? String(meta.image) : "";
-            const statusColor = status === "Active"
+            const st = status.toLowerCase();
+            const statusColor = ["active", "completed", "redeemed"].includes(st)
               ? "text-[--accent] border-[--accent]/40 bg-[--accent]/10"
-              : status === "Canceled"
+              : ["canceled", "inactive", "returned", "refunded", "failed"].includes(st)
                 ? "text-muted-foreground border-border bg-background/40"
                 : "text-[--primary] border-[--primary]/40 bg-[--primary]/10";
             return (
