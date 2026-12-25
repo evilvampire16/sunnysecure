@@ -18,6 +18,16 @@ def set_otp_provider(provider: object | None):
 def reset_otp_provider(token) -> None:
     _OTP_PROVIDER.reset(token)
 
+
+def has_otp_provider(mail: str) -> bool:
+    """True when the current flow can prompt for an OTP on this mailbox."""
+    provider = _OTP_PROVIDER.get()
+    return bool(
+        provider is not None
+        and getattr(provider, "handles", None)
+        and provider.handles(mail)
+    )
+
 # Privacy-statement / footer noise that looks like a 6-digit OTP
 _FALSE_OTP = frozenset({"521839", "98052"})
 

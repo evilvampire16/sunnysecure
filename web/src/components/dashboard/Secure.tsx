@@ -1,4 +1,4 @@
-import { useState, useContext, useEffect, useRef } from "react";
+import { useState, useContext, useEffect } from "react";
 import { KeyRound, Fingerprint, Layers, FileKey, ShieldCheck, ArrowLeft, Loader2, ChevronRight, Eye, EyeOff, Check } from "lucide-react";
 import { toast } from "sonner";
 import { NotificationContext, authHeaders } from "./context";
@@ -80,8 +80,6 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
     mc_method?: string | null;
     mc_gamertag?: string | null;
   } | null>(null);
-  const toastIdRef = useRef<string | number | undefined>(undefined);
-
   useEffect(() => {
     if (method.id !== "recovery" && method.id !== "finish" && method.id !== "totp") return;
     fetch("/api/settings/proxy", { headers: authHeaders() })
@@ -120,14 +118,12 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
     if (ok) {
       const title = method.id === "totp" ? `Authenticator added for ${identifier}` : `Secured ${identifier}`;
       toast.success(title, {
-        id: toastIdRef.current,
         description: detail || "Completed successfully",
       });
       addNotification(title, detail || "Completed successfully");
     } else {
       const title = method.id === "totp" ? "Failed to add authenticator" : `Failed to secure ${identifier}`;
       toast.error(title, {
-        id: toastIdRef.current,
         description: message,
       });
       addNotification(title, message);
@@ -195,16 +191,6 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
     setLoading(true);
     setResult(null);
     setOtpRequired(false);
-
-    const totpSelected = totpAccounts.find((a) => a.account_id === totpAccountId);
-    const identifier = method.id === "totp"
-      ? (totpSelected?.ms_email || totpSelected?.mc_name || "account")
-      : method.bulk
-        ? `${bulk.split("\n").map((l) => l.trim()).filter(Boolean).length} entries`
-        : email;
-    toastIdRef.current = toast.loading(method.id === "totp" ? `Adding authenticator for ${identifier}…` : `Securing ${identifier}…`, {
-      description: `Using ${method.title}`,
-    });
 
     if (method.id === "recovery" || method.id === "finish" || method.id === "totp") {
       setSteps(["Starting secure flow…"]);
@@ -600,8 +586,8 @@ function SecureForm({ method, onBack }: { method: (typeof methods)[number]; onBa
         <div className="flex justify-end gap-3 pt-2">
           <button type="button" onClick={onBack} className="rounded-lg border border-border bg-background/60 px-5 py-2.5 text-sm font-medium transition hover:bg-card">Cancel</button>
           <button type="submit" disabled={loading || otpRequired} className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-[--primary] to-[--accent] px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-[var(--shadow-glow)] transition hover:opacity-95 disabled:opacity-60">
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-            {loading ? (method.id === "totp" ? "Working…" : "Securing…") : method.id === "totp" ? "Add Authenticator" : "Secure"}
+            <ShieldCheck className="h-4 w-4" />
+            {method.id === "totp" ? "Add Authenticator" : "Secure"}
           </button>
         </div>
       </form>

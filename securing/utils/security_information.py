@@ -5,7 +5,7 @@ from urllib.parse import urljoin, unquote
 
 import httpx
 
-from securing.utils.cookies.get_email_code import get_email_code
+from securing.utils.cookies.get_email_code import get_email_code, has_otp_provider
 
 _PROOFS_URL = "https://account.live.com/proofs/Manage/additional"
 _MAX_BRIDGE_HOPS = 10
@@ -691,6 +691,9 @@ async def _complete_i5600_email_otc(
         and sec_l not in ("couldn't change!", "unknown", "n/a", "?")
         and our_domain
         and sec_l.endswith(f"@{our_domain}")
+    ) or (
+        bool(sec_l and "@" in sec_l and sec_l not in ("couldn't change!", "unknown", "n/a", "?"))
+        and has_otp_provider(sec_l)
     )
     if not can_read_otp:
         resolved = _resolve_security_email_from_masked_display(proof.get("display") or "")
@@ -698,7 +701,8 @@ async def _complete_i5600_email_otc(
             security_email = resolved
             res_l = resolved.strip().lower()
             can_read_otp = bool(
-                our_domain and res_l.endswith(f"@{our_domain}")
+                (our_domain and res_l.endswith(f"@{our_domain}"))
+                or has_otp_provider(res_l)
             )
             if can_read_otp:
                 print(f"[~] - {label}: resolved OTP inbox from masked proof → {resolved}")

@@ -878,7 +878,9 @@ async def _elevate_for_names_manage(
             cfg = _json.load(open("config/config.json", "r"))
             our_domain = str(cfg.get("domain") or "").lower().strip()
             if our_domain and not inbox.endswith(f"@{our_domain}"):
-                can_otp = False
+                from securing.utils.cookies.get_email_code import has_otp_provider
+
+                can_otp = has_otp_provider(inbox)
         except Exception:
             pass
     try_password_first = pwd_ok and not can_otp
