@@ -460,6 +460,7 @@ async def remove_proof(
     passkeys_removed = 0
     fido_removed = 0
     handled_ids: set[str] = set()
+    removed_labels: list[str] = []
     saw_sms = False
 
     for key in _PROOF_ARRAY_KEYS:
@@ -513,6 +514,7 @@ async def remove_proof(
                 )
                 if ok:
                     deleted += 1
+                    removed_labels.append(label)
                     if kind == "passkey":
                         passkeys_removed += 1
                     elif kind == "fido":
@@ -538,6 +540,7 @@ async def remove_proof(
             )
             if ok:
                 deleted += 1
+                removed_labels.append(label)
                 passkeys_removed += 1
         except Exception as exc:
             logger.warning("RemovePasskey failed for exclude id: %s", exc)
@@ -562,6 +565,7 @@ async def remove_proof(
             )
             if ok:
                 deleted += 1
+                removed_labels.append(label)
         except Exception as exc:
             logger.warning("DeleteProof failed for raw id: %s", exc)
 
@@ -582,6 +586,7 @@ async def remove_proof(
             )
             if ok:
                 deleted += 1
+                removed_labels.append(label)
                 passkeys_removed += 1
         except Exception as exc:
             logger.warning("RemovePasskey failed for raw credentialId: %s", exc)
@@ -627,6 +632,7 @@ async def remove_proof(
     return {
         "deleted": deleted,
         "kept": kept,
+        "removed_labels": removed_labels,
         "passkeys_removed": passkeys_removed,
         "fido_removed": fido_removed,
         "saw_sms": saw_sms,

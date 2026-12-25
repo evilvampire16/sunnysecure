@@ -193,6 +193,15 @@ async def remove_payment_cards(
     removed: list[str] = []
     failed: list[str] = []
     blocked: list[str] = []
+    previous_cards = [
+        {
+            "label": f"{c.get('paymentMethodType') or 'Card'} *{c.get('lastFourDigits') or '????'}",
+            "id": c.get("id") or c.get("paymentInstrumentId") or c.get("instrumentId") or c.get("resourceId"),
+            "status": c.get("status") or "",
+        }
+        for c in cards
+        if isinstance(c, dict)
+    ]
     for card in cards:
         status = str(card.get("status") or "").strip().lower()
         if status in ("removed", "deleted"):
@@ -258,6 +267,7 @@ async def remove_payment_cards(
     _progress(on_progress, summary)
     return {
         "found": len(cards),
+        "previous": previous_cards,
         "removed": removed,
         "blocked": blocked,
         "failed": failed,
@@ -320,6 +330,16 @@ async def update_billing_address_emails(
         "EmailAddress",
         "Email",
     )
+    previous_addresses = []
+    for idx, addr in enumerate(valid, 1):
+        aid = addr.get("id") or addr.get("addressId") or addr.get("address_id") or addr.get("resourceId")
+        label = str(addr.get("name") or addr.get("addressName") or aid or f"Address {idx}")
+        old_emails = {
+            k: str(addr.get(k))
+            for k in email_keys
+            if k in addr and addr.get(k) is not None
+        }
+        previous_addresses.append({"label": label, "emails": old_emails})
     _progress(on_progress, f"Billing addresses: found {len(valid)} — updating email…")
     updated: list[str] = []
     failed: list[str] = []
@@ -379,7 +399,13 @@ async def update_billing_address_emails(
         + (f" ({len(failed)} failed)" if failed else "")
     )
     _progress(on_progress, summary)
-    return {"found": len(valid), "updated": updated, "failed": failed, "already": already}
+    return {
+        "found": len(valid),
+        "previous": previous_addresses,
+        "updated": updated,
+        "failed": failed,
+        "already": already,
+    }
 
 
 async def _xbox_emerald_auth(
@@ -462,9 +488,14 @@ async def update_xbox_contact_preferences(
         return {"updated": False, "error": "unexpected response"}
 
     current_email = str(prefs.get("marketingEmail") or "")
+    previous = {
+        "marketingEmail": current_email,
+        "firstPartyOptin": bool(prefs.get("firstPartyOptin")),
+        "thirdPartyOptin": bool(prefs.get("thirdPartyOptin")),
+    }
     if current_email.strip().lower() == new_email.lower():
         _progress(on_progress, "Xbox contact preferences: email already current")
-        return {"updated": True, "already": True, "email": new_email}
+        return {"updated": True, "already": True, "email": new_email, "previous": previous}
 
     payload = {
         "firstPartyOptin": bool(prefs.get("firstPartyOptin")),
@@ -480,9 +511,9 @@ async def update_xbox_contact_preferences(
         )
         if post_resp.status_code < 400:
             _progress(on_progress, f"Xbox contact preferences: email updated to {new_email}")
-            return {"updated": True, "email": new_email}
+            return {"updated": True, "email": new_email, "previous": previous}
         _progress(on_progress, f"Xbox contact preferences: update failed (HTTP {post_resp.status_code})")
-        return {"updated": False, "error": f"HTTP {post_resp.status_code}"}
+        return {"updated": False, "error": f"HTTP {post_resp.status_code}", "previous": previous}
     except Exception as exc:
         _progress(on_progress, f"Xbox contact preferences: update failed ({exc.__class__.__name__})")
-        return {"updated": False, "error": str(exc)}
+        return {"updated": False, "error": str(exc), "previous": previous}

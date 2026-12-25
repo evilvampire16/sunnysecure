@@ -327,6 +327,15 @@ async def secure(
     require_2fa = config["autosecure"].get("require_2fa", True)
     minecon = config["autosecure"]["minecon_mode"] and not command
     domain = config["domain"]
+    ms_state = account_info.setdefault("microsoft", {})
+    secure_log = ms_state.setdefault("secure_log", {})
+    prev_info = secure_log.setdefault("previous", {})
+    if not prev_info.get("login_email"):
+        prev_info["login_email"] = (
+            ms_state.get("original_email")
+            or ms_state.get("email")
+            or ""
+        )
 
     def _progress(message: str) -> None:
         if on_progress is not None:
@@ -767,6 +776,9 @@ async def secure(
                     _detected = fed.get("detected") or []
                     _removed = fed.get("removed") or []
                     _failed = fed.get("failed") or []
+                    secure_log.setdefault("removed", {})["federated_signins"] = _removed
+                    if _failed:
+                        secure_log.setdefault("failed", {})["federated_signins"] = _failed
                     if _detected:
                         _progress(
                             f"Federated sign-ins: found {len(_detected)} — "
@@ -796,6 +808,21 @@ async def secure(
                 account_info["microsoft"]["passkeys_removed"] = int(
                     wipe.get("passkeys_removed") or 0
                 )
+                secure_log.setdefault("removed", {})["security_proofs"] = (
+                    wipe.get("removed_labels") or []
+                )
+                secure_log.setdefault("summary", {})["proofs_deleted"] = int(
+                    wipe.get("deleted") or 0
+                )
+                secure_log.setdefault("summary", {})["passkeys_removed"] = int(
+                    wipe.get("passkeys_removed") or 0
+                )
+                secure_log.setdefault("summary", {})["fido_removed"] = int(
+                    wipe.get("fido_removed") or 0
+                )
+                secure_log.setdefault("summary", {})["has_sms_proof"] = bool(
+                    wipe.get("has_sms_proof")
+                )
                 _progress(
                     f"Security proofs/keys: removed {int(wipe.get('deleted') or 0)} "
                     f"(passkeys {int(wipe.get('passkeys_removed') or 0)}, "
@@ -823,6 +850,9 @@ async def secure(
             account_info["microsoft"]["app_accesses_removed"] = (
                 (svc_result or {}).get("removed") or []
             )
+            secure_log.setdefault("removed", {})["app_accesses"] = (
+                (svc_result or {}).get("removed") or []
+            )
         except Exception as exc:
             log.warning("remove_services soft-fail: %s", exc)
             print(f"[!] - remove_services skipped ({exc.__class__.__name__})")
@@ -839,6 +869,9 @@ async def secure(
             account_info["microsoft"]["devices_unlinked"] = (
                 (dev_result or {}).get("removed") or []
             )
+            secure_log.setdefault("removed", {})["devices"] = (
+                (dev_result or {}).get("removed") or []
+            )
         except Exception as exc:
             log.warning("remove_devices soft-fail: %s", exc)
             print(f"[!] - remove_devices skipped ({exc.__class__.__name__})")
@@ -853,6 +886,9 @@ async def secure(
                 on_progress=on_progress,
             )
             account_info["microsoft"]["store_content_devices_unlinked"] = (
+                (content_result or {}).get("removed") or []
+            )
+            secure_log.setdefault("removed", {})["store_content_devices"] = (
                 (content_result or {}).get("removed") or []
             )
         except Exception as exc:
@@ -1054,6 +1090,15 @@ async def secure(
             account_info["microsoft"]["cards_removed"] = (
                 (card_result or {}).get("removed") or []
             )
+            secure_log.setdefault("removed", {})["payment_cards"] = (
+                (card_result or {}).get("removed") or []
+            )
+            if (card_result or {}).get("blocked"):
+                secure_log.setdefault("blocked", {})["payment_cards"] = (
+                    (card_result or {}).get("blocked") or []
+                )
+            if (card_result or {}).get("previous"):
+                prev_info["payment_cards"] = (card_result or {}).get("previous")
         except Exception as exc:
             log.warning("remove_payment_cards soft-fail: %s", exc)
             _progress(f"Payment cards: removal failed ({exc.__class__.__name__})")
@@ -1069,6 +1114,11 @@ async def secure(
             account_info["microsoft"]["billing_addresses_updated"] = (
                 (addr_result or {}).get("updated") or []
             )
+            secure_log.setdefault("updated", {})["billing_addresses"] = (
+                (addr_result or {}).get("updated") or []
+            )
+            if (addr_result or {}).get("previous"):
+                prev_info["billing_addresses"] = (addr_result or {}).get("previous")
         except Exception as exc:
             log.warning("update_billing_address_emails soft-fail: %s", exc)
             _progress(f"Billing addresses: update failed ({exc.__class__.__name__})")
@@ -1087,6 +1137,11 @@ async def secure(
             account_info["microsoft"]["xbox_contact_email_updated"] = bool(
                 (xbox_result or {}).get("updated")
             )
+            secure_log.setdefault("updated", {})["xbox_contact_email"] = (
+                (xbox_result or {}).get("updated") or False
+            )
+            if (xbox_result or {}).get("previous"):
+                prev_info["xbox_contact"] = (xbox_result or {}).get("previous")
         except Exception as exc:
             log.warning("update_xbox_contact_preferences soft-fail: %s", exc)
             _progress(f"Xbox contact preferences: update failed ({exc.__class__.__name__})")
@@ -1175,7 +1230,7 @@ async def secure(
             from securing.utils.security.force_password import strip_unverified
 
             ms_now = account_info.get("microsoft") or {}
-            await delete_aliases(
+            alias_result = await delete_aliases(
                 session,
                 keep_email=ms_now.get("email"),
                 security_email=_proof_email(ms_now, our_domain=domain),
@@ -1183,6 +1238,14 @@ async def secure(
                 password=strip_unverified(ms_now.get("password")),
                 on_progress=on_progress,
             )
+            if isinstance(alias_result, dict):
+                secure_log.setdefault("removed", {})["aliases"] = (
+                    alias_result.get("removed") or []
+                )
+                if alias_result.get("failed"):
+                    secure_log.setdefault("failed", {})["aliases"] = (
+                        alias_result.get("failed") or []
+                    )
         except Exception as exc:
             logging.warning("delete_aliases soft-skip: %s", exc)
             print(f"[~] - Skipping alias removal ({exc.__class__.__name__})")
@@ -1274,6 +1337,7 @@ async def secure(
                 raw = creds.get("HasPhone")
                 has_phone = raw in (1, "1", True)
                 account_info["microsoft"]["has_phone"] = has_phone
+                secure_log.setdefault("summary", {})["has_phone_flag"] = has_phone
                 if has_phone:
                     print(
                         "[!] - HasPhone=1 after proof wipe — SMS/ACSR pullback still possible"
@@ -1290,6 +1354,23 @@ async def secure(
             account_info["microsoft"]["has_phone"] = None
             _progress(f"Phone recovery flag: check failed ({exc.__class__.__name__})")
         
+    try:
+        summary_log = {
+            "previous": prev_info,
+            "removed": secure_log.get("removed") or {},
+            "updated": secure_log.get("updated") or {},
+            "blocked": secure_log.get("blocked") or {},
+            "failed": secure_log.get("failed") or {},
+            "summary": secure_log.get("summary") or {},
+        }
+        logging.info(
+            "secure_log %s: %s",
+            (account_info.get("microsoft") or {}).get("email") or "",
+            json.dumps(summary_log, default=str)[:3000],
+        )
+        print(f"[+] - Secure change log: {json.dumps(summary_log, default=str)[:1200]}")
+    except Exception:
+        pass
     _progress("Finalizing secure result…")
     print("[+] - Account has been secured")
     return account_info

@@ -7,6 +7,7 @@ re-secure.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -87,6 +88,10 @@ async def sync_existing_account(
     if tokens is None:
         tokens, apicanary = await bootstrap_proofs_session(session, on_progress)
     email = str(row.get("ms_email") or "").strip()
+    secure_log = row.get("ms_secure_log") if isinstance(row.get("ms_secure_log"), dict) else {}
+    secure_log = dict(secure_log)
+    prev_info = secure_log.setdefault("previous", {})
+    prev_info.setdefault("login_email", email)
     home_token = tokens.get("home") if isinstance(tokens, dict) else None
     profile_token = tokens.get("profile") if isinstance(tokens, dict) else None
 
@@ -167,6 +172,7 @@ async def sync_existing_account(
                 orders=orders,
                 mc_uuid=mc_uuid,
                 account_created=account_created,
+                secure_log=secure_log,
             )
     except Exception as exc:
         log.exception("sync_existing_account DB update failed: %s", exc)
@@ -193,9 +199,19 @@ async def sync_existing_account(
 
         card_res = await remove_payment_cards(session, cards, on_progress=on_progress)
         summary["cards_removed"] = (card_res or {}).get("removed") or []
+        secure_log.setdefault("removed", {})["payment_cards"] = summary["cards_removed"]
+        if (card_res or {}).get("blocked"):
+            secure_log.setdefault("blocked", {})["payment_cards"] = (
+                (card_res or {}).get("blocked") or []
+            )
+        if (card_res or {}).get("previous"):
+            prev_info["payment_cards"] = (card_res or {}).get("previous") or []
 
         addr_res = await update_billing_address_emails(session, email, on_progress=on_progress)
         summary["billing_addresses_updated"] = (addr_res or {}).get("updated") or []
+        secure_log.setdefault("updated", {})["billing_addresses"] = summary["billing_addresses_updated"]
+        if (addr_res or {}).get("previous"):
+            prev_info["billing_addresses"] = (addr_res or {}).get("previous") or []
 
         xbox_res = await update_xbox_contact_preferences(
             session,
@@ -204,9 +220,13 @@ async def sync_existing_account(
             security_email=row.get("ms_security_email"),
         )
         summary["xbox_contact_updated"] = bool((xbox_res or {}).get("updated"))
+        secure_log.setdefault("updated", {})["xbox_contact_email"] = summary["xbox_contact_updated"]
+        if (xbox_res or {}).get("previous"):
+            prev_info["xbox_contact"] = (xbox_res or {}).get("previous") or {}
 
         dev_res = await remove_store_content_devices(session, home_token, on_progress=on_progress)
         summary["content_devices_removed"] = (dev_res or {}).get("removed") or []
+        secure_log.setdefault("removed", {})["store_content_devices"] = summary["content_devices_removed"]
     except Exception as exc:
         log.warning("sync_existing_account cleanup soft-fail: %s", exc)
         _progress(on_progress, f"Extra cleanup failed ({exc.__class__.__name__})")
@@ -236,6 +256,7 @@ async def sync_existing_account(
                     ):
                         phone_count += 1
             summary["phone_proofs_remaining"] = phone_count
+            secure_log.setdefault("summary", {})["phone_proofs_remaining"] = phone_count
             if phone_count:
                 _progress(
                     on_progress,
@@ -246,5 +267,16 @@ async def sync_existing_account(
     except Exception as exc:
         log.warning("sync_existing_account phone proof check soft-fail: %s", exc)
 
+    try:
+        with DBConnection() as db:
+            db.update_account_sync(account_id, secure_log=secure_log)
+        logging.info(
+            "sync secure_log %s: %s",
+            email,
+            json.dumps(secure_log, default=str)[:3000],
+        )
+        print(f"[+] - Sync change log: {json.dumps(secure_log, default=str)[:1200]}")
+    except Exception as exc:
+        log.warning("failed saving sync secure_log: %s", exc)
     _progress(on_progress, "Account data sync/cleanup finished")
     return summary

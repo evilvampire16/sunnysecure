@@ -156,6 +156,7 @@ class DBConnection:
             "ALTER TABLE secured_accounts ADD COLUMN ms_account_created TEXT",
             "ALTER TABLE secured_accounts ADD COLUMN mc_uuid TEXT",
             "ALTER TABLE secured_accounts ADD COLUMN ms_orders TEXT",
+            "ALTER TABLE secured_accounts ADD COLUMN ms_secure_log TEXT",
         ):
             try:
                 self.cursor.execute(stmt)
@@ -312,8 +313,8 @@ class DBConnection:
                 ms_family, ms_devices, ms_cards,
                 ms_subscriptions_active, ms_subscriptions_canceled, ms_subscriptions_commercial,
                 mc_name, mc_method, mc_gamertag, mc_uchange, mc_capes, mc_ssid,
-                ms_account_created, mc_uuid, ms_orders
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ms_account_created, mc_uuid, ms_orders, ms_secure_log
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             account_id,
             ms["email"], ms["security_email"], ms["password"], ms["recovery_code"], ms["auth_secret"],
@@ -323,6 +324,7 @@ class DBConnection:
             mc["name"], mc["method"], mc["gamertag"], mc["uchange"], mc["capes"], str(mc["SSID"]),
             ms.get("account_created") or "", mc.get("uuid") or "",
             json.dumps(ms.get("orders") or []),
+            json.dumps(ms.get("secure_log") or {}),
         ))
         self.conn.commit()
 
@@ -454,7 +456,7 @@ class DBConnection:
                    ms_subscriptions_active, ms_subscriptions_canceled, ms_subscriptions_commercial,
                    mc_name, mc_method, mc_gamertag, mc_uchange, mc_capes, mc_ssid, secured_at,
                    validation_status, validation_detail, validated_at,
-                   ms_account_created, mc_uuid, ms_orders
+                   ms_account_created, mc_uuid, ms_orders, ms_secure_log
             FROM `secured_accounts` WHERE account_id = ?
         """, (account_id,)).fetchone()
 
@@ -468,13 +470,13 @@ class DBConnection:
             "ms_subscriptions_active", "ms_subscriptions_canceled", "ms_subscriptions_commercial",
             "mc_name", "mc_method", "mc_gamertag", "mc_uchange", "mc_capes", "mc_ssid", "secured_at",
             "validation_status", "validation_detail", "validated_at",
-            "ms_account_created", "mc_uuid", "ms_orders",
+            "ms_account_created", "mc_uuid", "ms_orders", "ms_secure_log",
         ]
         data = dict(zip(keys, row))
         json_fields = [
             "ms_family", "ms_devices", "ms_cards",
             "ms_subscriptions_active", "ms_subscriptions_canceled",
-            "ms_subscriptions_commercial", "ms_orders",
+            "ms_subscriptions_commercial", "ms_orders", "ms_secure_log",
         ]
 
         for field in json_fields:
@@ -482,7 +484,7 @@ class DBConnection:
             if value and isinstance(value, str):
                 try:
                     parsed = json.loads(value)
-                    if isinstance(parsed, list):
+                    if isinstance(parsed, (list, dict)):
                         data[field] = parsed
                 except (json.JSONDecodeError, TypeError):
                     pass
@@ -510,6 +512,7 @@ class DBConnection:
         orders: list | None = None,
         mc_uuid: str | None = None,
         account_created: str | None = None,
+        secure_log: dict | None = None,
     ) -> bool:
         if not self.is_valid_account_id(account_id):
             return False
@@ -524,6 +527,9 @@ class DBConnection:
         if account_created:
             fields.append("ms_account_created = ?")
             params.append(account_created)
+        if secure_log is not None:
+            fields.append("ms_secure_log = ?")
+            params.append(json.dumps(secure_log))
         if not fields:
             return False
         params.append(account_id)
