@@ -22,6 +22,7 @@ import {
   Lock,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { NotificationContext, authHeaders, useActiveFlow, type ActiveFlow } from "./context";
 import { SimpleSelect } from "@/components/ui/select";
 
@@ -1084,6 +1085,8 @@ function SecureForm({
                     <label className="block text-sm font-medium">Email</label>
                     <input
                       type="email"
+                      name="email"
+                      autoComplete="off"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@example.com"
@@ -1166,6 +1169,9 @@ function SecureForm({
                       </label>
                       <input
                         type="text"
+                        name="recovery-code"
+                        autoComplete="off"
+                        spellCheck={false}
                         value={secret}
                         onChange={(e) => setSecret(e.target.value)}
                         placeholder="ABCD-EFGH-IJKL-MNOP"
@@ -1230,6 +1236,10 @@ function SecureForm({
                           <div className="relative">
                             <input
                               type={showManualPassword ? "text" : "password"}
+                              name="new-password"
+                              autoComplete="new-password"
+                              data-lpignore="true"
+                              data-1p-ignore
                               value={manualPassword}
                               onChange={(e) =>
                                 setManualPassword(e.target.value)
@@ -1269,6 +1279,9 @@ function SecureForm({
                       <div className="flex overflow-hidden rounded-lg border border-border bg-background transition focus-within:border-[--primary] focus-within:ring-2 focus-within:ring-[--primary]/30">
                         <input
                           type="text"
+                          name="primary-alias"
+                          autoComplete="off"
+                          spellCheck={false}
                           value={primaryAlias}
                           onChange={(e) =>
                             setPrimaryAlias(
@@ -1314,6 +1327,10 @@ function SecureForm({
                       </label>
                       <input
                         type="password"
+                        name="ms-password"
+                        autoComplete="current-password"
+                        data-lpignore="true"
+                        data-1p-ignore
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="123456"
@@ -1327,6 +1344,9 @@ function SecureForm({
                       </label>
                       <input
                         type="text"
+                        name="totp-secret"
+                        autoComplete="off"
+                        spellCheck={false}
                         value={totp}
                         onChange={(e) => setTotp(e.target.value)}
                         placeholder="JBSWY3DPEHPK3PXP"
@@ -1344,6 +1364,8 @@ function SecureForm({
                       </label>
                       <input
                         type="email"
+                        name="security-email"
+                        autoComplete="off"
                         value={customSecurityEmail}
                         onChange={(e) => setCustomSecurityEmail(e.target.value)}
                         placeholder="you@example.com"
@@ -1362,6 +1384,10 @@ function SecureForm({
                       <div className="relative">
                         <input
                           type={showManualPassword ? "text" : "password"}
+                          name="current-password"
+                          autoComplete="current-password"
+                          data-lpignore="true"
+                          data-1p-ignore
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="Current Microsoft password"
@@ -1392,6 +1418,9 @@ function SecureForm({
                       </label>
                       <input
                         type="text"
+                        name="recovery-code"
+                        autoComplete="off"
+                        spellCheck={false}
                         value={secret}
                         onChange={(e) => setSecret(e.target.value)}
                         placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
@@ -1408,6 +1437,9 @@ function SecureForm({
                       </label>
                       <input
                         type="text"
+                        name="totp-secret"
+                        autoComplete="off"
+                        spellCheck={false}
                         value={totp}
                         onChange={(e) => setTotp(e.target.value)}
                         placeholder="udbah7klc4getf74"
@@ -1428,6 +1460,9 @@ function SecureForm({
                       <div className="flex overflow-hidden rounded-lg border border-border bg-background transition focus-within:border-[--primary] focus-within:ring-2 focus-within:ring-[--primary]/30">
                         <input
                           type="text"
+                          name="primary-alias"
+                          autoComplete="off"
+                          spellCheck={false}
                           value={primaryAlias}
                           onChange={(e) =>
                             setPrimaryAlias(
@@ -1650,6 +1685,15 @@ function SecureForm({
                   </p>
                   <input
                     type="text"
+                    name="otp"
+                    autoComplete="one-time-code"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    data-lpignore="true"
+                    data-1p-ignore
                     value={otpCode}
                     autoFocus
                     onChange={(e) => setOtpCode(e.target.value)}
@@ -1977,11 +2021,53 @@ function AccountCheckCard() {
 
 export function Secure() {
   const { activeFlow } = useActiveFlow();
-  const [selected, setSelected] = useState<Method | null>(null);
-  const [view, setView] = useState<"single" | "bulk" | "check">("single");
+  const navigate = useNavigate();
+  const search = useSearch({ strict: false }) as {
+    method?: string;
+    view?: string;
+  };
+  const [selected, setSelected] = useState<Method | null>(() => {
+    const fromUrl = methods.find((m) => m.id === search.method);
+    return fromUrl ? fromUrl.id : null;
+  });
+  const [view, setView] = useState<"single" | "bulk" | "check">(
+    search.view === "bulk" || search.view === "check"
+      ? search.view
+      : "single",
+  );
+  const goSecureUrl = (next: { method?: Method; view?: string }) => {
+    navigate({
+      to: "/dashboard/$tab",
+      params: { tab: "secure" },
+      search: next.method
+        ? { method: next.method }
+        : next.view && next.view !== "single"
+          ? { view: next.view }
+          : {},
+    });
+  };
+  useEffect(() => {
+    const fromUrl = methods.find((m) => m.id === search.method);
+    if (fromUrl) setSelected(fromUrl.id);
+  }, [search.method]);
+  useEffect(() => {
+    if (search.view === "bulk" || search.view === "check") {
+      setView(search.view);
+    } else if (search.view === undefined) {
+      setView("single");
+    }
+  }, [search.view]);
   useEffect(() => {
     if (activeFlow?.methodId) {
       setSelected(activeFlow.methodId as Method);
+      if (search.method !== activeFlow.methodId) {
+        navigate({
+          to: "/dashboard/$tab",
+          params: { tab: "secure" },
+          search: { method: activeFlow.methodId },
+          replace: true,
+        });
+      }
     }
   }, [activeFlow?.methodId]);
   const current = methods.find((m) => m.id === (selected || activeFlow?.methodId));
@@ -1989,7 +2075,13 @@ export function Secure() {
   if (current) {
     return (
       <div className="flex flex-1 flex-col">
-        <SecureForm method={current} onBack={() => setSelected(null)} />
+        <SecureForm
+          method={current}
+          onBack={() => {
+            setSelected(null);
+            goSecureUrl({});
+          }}
+        />
       </div>
     );
   }
@@ -2011,7 +2103,10 @@ export function Secure() {
       {list.map((m) => (
         <button
           key={m.id}
-          onClick={() => setSelected(m.id)}
+          onClick={() => {
+            setSelected(m.id);
+            goSecureUrl({ method: m.id });
+          }}
           className="group flex w-full items-start gap-4 border-b border-border px-4 py-4 text-left transition-colors last:border-b-0 hover:bg-muted/40"
         >
           <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-md border border-border bg-background text-primary">
@@ -2068,7 +2163,10 @@ export function Secure() {
             key={tab.id}
             role="tab"
             aria-selected={view === tab.id}
-            onClick={() => setView(tab.id)}
+            onClick={() => {
+            setView(tab.id);
+            goSecureUrl({ view: tab.id });
+          }}
             className={`-mb-px shrink-0 border-b-2 px-1 pb-3 text-sm font-medium transition-colors ${
               view === tab.id
                 ? "border-primary text-foreground"

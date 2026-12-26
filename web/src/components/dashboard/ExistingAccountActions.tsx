@@ -327,6 +327,15 @@ export function ExistingAccountActions({
           <div className="flex flex-col gap-2 sm:flex-row">
             <input
               type="text"
+              name="otp"
+              autoComplete="one-time-code"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              data-lpignore="true"
+              data-1p-ignore
               value={otpCode}
               onChange={(e) => setOtpCode(e.target.value)}
               onKeyDown={(e) => {

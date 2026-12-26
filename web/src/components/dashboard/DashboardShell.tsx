@@ -79,9 +79,9 @@ export function DashboardShell({ tab }: { tab: Tab }) {
 
   const setTab = useCallback((next: Tab) => {
     if (next === "overview") {
-      navigate({ to: "/dashboard" });
+      navigate({ to: "/dashboard", search: {} });
     } else {
-      navigate({ to: "/dashboard/$tab", params: { tab: next } });
+      navigate({ to: "/dashboard/$tab", params: { tab: next }, search: {} });
     }
   }, [navigate]);
 
