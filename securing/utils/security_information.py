@@ -1230,11 +1230,6 @@ async def _bridge_to_proofs(
                     "(recovery already secured)"
                 )
                 break
-            if otc_attempted:
-                logging.warning(
-                    "security_information: i5600 OTC already attempted — stopping"
-                )
-                break
             has_sec = bool(security_email and security_email != "Couldn't Change!")
             has_pwd = bool(
                 password
@@ -1246,7 +1241,38 @@ async def _bridge_to_proofs(
                     "security_information: i5600 MFA but no security_email/password available"
                 )
                 break
+            if otc_attempted:
+                logging.warning(
+                    "security_information: i5600 OTC already attempted — stopping"
+                )
+                break
             otc_attempted = True
+            # External mailbox with a dashboard OTP provider: Microsoft's
+            # browser flow asks to confirm the email before sending a code.
+            # HTTP type=18/GetOneTimeCode returns State 203 without mail on
+            # passkey/authenticator accounts, so drive the real page instead.
+            if has_sec and has_otp_provider(security_email):
+                from securing.utils.security.browser_alias import (
+                    browser_complete_i5600_otp,
+                )
+
+                if await browser_complete_i5600_otp(
+                    session,
+                    security_email,
+                    label="Proofs MFA",
+                ):
+                    resp = await _get(
+                        session, _wreply_from_url(url) or _PROOFS_URL
+                    )
+                    current, current_url, current_status = (
+                        resp.text,
+                        str(resp.url),
+                        resp.status_code,
+                    )
+                    continue
+                print(
+                    "[!] - Browser Proofs MFA failed — trying HTTP OTP fallback"
+                )
             resp = await _complete_i5600_email_otc(
                 session,
                 current,

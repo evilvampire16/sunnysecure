@@ -1185,3 +1185,211 @@ async def browser_warm_amc_session(
         print(f"[X] - Browser account verification failed ({exc.__class__.__name__})")
         return False
 
+
+async def browser_complete_i5600_otp(
+    session,
+    security_email: str,
+    *,
+    label: str = "Proofs MFA",
+    otp_timeout_s: float = 90.0,
+) -> bool:
+    """Complete an i5600 email-OTP challenge in Chrome and sync cookies back.
+
+    HTTP ``type=18`` / GetOneTimeCode often returns State 203 without sending
+    mail on accounts with a registered passkey/authenticator. The real browser
+    flow asks to confirm the full email address, clicks Send code, shows six
+    single-digit inputs, and may then show KMSI. We drive that UI, feed the
+    code through the bound OTP prompt, and sync elevated cookies to the HTTP
+    session so proofs/Manage becomes accessible.
+    """
+    from securing.utils.cookies.get_email_code import get_email_code
+
+    email = (security_email or "").strip()
+    if not email or "@" not in email:
+        return False
+
+    async def _visible_code_inputs() -> list:
+        for sel in (
+            'input[maxlength="1"]',
+            'input[autocomplete="one-time-code"]',
+            'input[inputmode="numeric"]',
+            'input[type="tel"]',
+            'input[type="text"]',
+            "input:not([type])",
+        ):
+            loc = page.locator(sel)
+            try:
+                n = await loc.count()
+            except Exception:
+                n = 0
+            found = []
+            for i in range(n):
+                el = loc.nth(i)
+                try:
+                    if await el.is_visible() and await el.is_enabled():
+                        found.append(el)
+                except Exception:
+                    continue
+            if found:
+                return found
+        return []
+
+    async def _body_lower() -> str:
+        try:
+            return (
+                (await page.locator("body").inner_text(timeout=2500)) or ""
+            ).lower()
+        except Exception:
+            return ""
+
+    pw = browser = context = None
+    try:
+        print(f"[~] - {label}: opening Microsoft verification in browser…")
+        pw, browser, context, page = await _browser_page(session, timeout_ms=45000)
+        page.set_default_timeout(8000)
+        await page.goto(
+            "https://account.live.com/proofs/Manage/additional?mkt=en-US",
+            wait_until="domcontentloaded",
+            timeout=60000,
+        )
+        await page.wait_for_timeout(3500)
+        if "account.live.com/proofs" in (page.url or "").lower():
+            print(f"[+] - {label}: proofs page already accessible in browser")
+            return True
+
+        send_tile = page.locator('[role="button"]').filter(
+            has_text=re.compile(r"Send a code", re.I)
+        )
+        for _ in range(3):
+            try:
+                if await send_tile.count() > 0:
+                    break
+            except Exception:
+                pass
+            await page.wait_for_timeout(1500)
+        if await send_tile.count() == 0:
+            print(f"[X] - {label}: browser Send-a-code control not found")
+            return False
+
+        await send_tile.first.click()
+        await page.wait_for_timeout(3000)
+        body = await _body_lower()
+
+        # Microsoft may ask to confirm the full security email first.
+        if "verify your email" in body or "email address" in body:
+            email_el = None
+            for sel in (
+                'input[type="email"]',
+                'input[autocomplete="email"]',
+                'input[name="email"]',
+                'input[type="text"]',
+                "input:not([type])",
+            ):
+                loc = page.locator(sel)
+                try:
+                    n = await loc.count()
+                except Exception:
+                    n = 0
+                for i in range(min(n, 4)):
+                    el = loc.nth(i)
+                    try:
+                        if await el.is_visible() and await el.is_enabled():
+                            email_el = el
+                            break
+                    except Exception:
+                        continue
+                if email_el is not None:
+                    break
+            if email_el is not None:
+                await email_el.click()
+                await email_el.fill(email)
+                await page.wait_for_timeout(250)
+                btn = page.locator("button").filter(
+                    has_text=re.compile(r"^Send code$", re.I)
+                )
+                if await btn.count() == 0:
+                    btn = page.locator('[role="button"]').filter(
+                        has_text=re.compile(r"^Send code$", re.I)
+                    )
+                if await btn.count() > 0:
+                    await btn.first.click()
+                    await page.wait_for_timeout(3000)
+                else:
+                    print(f"[X] - {label}: browser Send code button missing")
+                    return False
+
+        code_inputs = []
+        for _ in range(12):
+            code_inputs = await _visible_code_inputs()
+            if code_inputs:
+                break
+            await page.wait_for_timeout(1000)
+        if not code_inputs:
+            print(f"[X] - {label}: browser code entry not reached")
+            return False
+
+        print(f"[~] - {label}: waiting for security-email OTP in browser…")
+        code = await get_email_code(email, timeout=otp_timeout_s)
+        if not code:
+            print(f"[X] - {label}: no email OTP received (browser)")
+            return False
+
+        if len(code_inputs) >= 2:
+            for i, ch in enumerate(code):
+                if i >= len(code_inputs):
+                    break
+                box = code_inputs[i]
+                await box.click()
+                await box.fill(ch)
+                await page.wait_for_timeout(120)
+        else:
+            await code_inputs[0].click()
+            await code_inputs[0].fill(code)
+        await page.wait_for_timeout(500)
+
+        reached = False
+        for _ in range(14):
+            await page.wait_for_timeout(1500)
+            url = (page.url or "").lower()
+            if "account.live.com/proofs" in url:
+                reached = True
+                break
+            body = await _body_lower()
+            if (
+                "ways to prove who you are" in body
+                or "additional security options" in body
+            ):
+                reached = True
+                break
+            if "enter the code" in body and any(
+                w in body for w in ("incorrect", "didn't work", "did not work")
+            ):
+                print(f"[X] - {label}: Microsoft rejected the email code")
+                return False
+            yes = page.locator(
+                "button, input[type=submit], [role=button]"
+            ).filter(
+                has_text=re.compile(r"^(Yes|No|Continue|Next|Done|Accept)$", re.I)
+            )
+            try:
+                if await yes.count() > 0 and await yes.first.is_visible():
+                    await yes.first.click()
+            except Exception:
+                pass
+
+        if not reached:
+            print(f"[X] - {label}: browser did not reach proofs page after OTP")
+            return False
+        print(f"[+] - {label}: cleared in browser — syncing session cookies")
+        return True
+    except Exception as exc:
+        logger.warning("browser_complete_i5600_otp failed: %s", exc)
+        print(f"[X] - {label}: browser OTP failed ({exc.__class__.__name__})")
+        return False
+    finally:
+        if pw is not None:
+            try:
+                await _close_browser(session, pw, browser, context)
+            except Exception:
+                pass
+

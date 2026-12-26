@@ -928,6 +928,26 @@ async def _elevate_for_names_manage(
         except Exception:
             pass
     try_password_first = pwd_ok and not can_otp
+    if can_otp and inbox_ok:
+        try:
+            from securing.utils.cookies.get_email_code import has_otp_provider
+
+            if has_otp_provider(inbox):
+                from securing.utils.security.browser_alias import (
+                    browser_complete_i5600_otp,
+                )
+
+                if await browser_complete_i5600_otp(
+                    session,
+                    inbox,
+                    label="Names MFA",
+                ):
+                    return await _get_manage(session)
+                print(
+                    "[!] - Browser Names MFA failed — trying HTTP OTP fallback"
+                )
+        except Exception as exc:
+            print(f"[!] - Browser Names MFA skipped ({exc.__class__.__name__})")
     print("[~] - names/manage requires SA elevation — completing security-email MFA…")
     resp = await _complete_i5600_email_otc(
         session,
