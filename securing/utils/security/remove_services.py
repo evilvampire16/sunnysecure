@@ -3,7 +3,15 @@ import httpx
 import re
 
 
-async def remove_services(session: httpx.AsyncClient, on_progress=None):
+async def remove_services(
+    session: httpx.AsyncClient,
+    on_progress=None,
+    *,
+    password: str | None = None,
+    totp_secret: str | None = None,
+    account_email: str | None = None,
+    security_email: str | None = None,
+):
     # Removes third party services like minecraft launchers
     def _progress(msg):
         if on_progress:
@@ -42,7 +50,12 @@ async def remove_services(session: httpx.AsyncClient, on_progress=None):
             )
 
             return await browser_remove_app_access(
-                session, on_progress=on_progress
+                session,
+                on_progress=on_progress,
+                password=password,
+                totp_secret=totp_secret,
+                account_email=account_email,
+                security_email=security_email,
             )
         print("[+] - No Services Found")
         _progress("Privacy app access: none found")

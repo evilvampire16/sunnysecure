@@ -855,7 +855,23 @@ async def secure(
         _progress("Removing launcher connections and Microsoft devices…")
         # Third Party Launchers (Minecraft, Prism)
         try:
-            svc_result = await remove_services(session, on_progress=on_progress)
+            _ms_svc = account_info.get("microsoft") or {}
+            svc_result = await remove_services(
+                session,
+                on_progress=on_progress,
+                password=(
+                    str(_ms_svc.get("password") or "").strip() or None
+                ),
+                totp_secret=(
+                    str(_ms_svc.get("auth_secret") or "").strip() or None
+                ),
+                account_email=(
+                    str(_ms_svc.get("email") or main_email or "").strip() or None
+                ),
+                security_email=(
+                    str(_ms_svc.get("security_email") or "").strip() or None
+                ),
+            )
             account_info["microsoft"]["app_accesses_removed"] = (
                 (svc_result or {}).get("removed") or []
             )

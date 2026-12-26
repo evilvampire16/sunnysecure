@@ -13,6 +13,7 @@ import asyncio
 import logging
 import re
 import shutil
+import time
 from http.cookiejar import Cookie
 from urllib.parse import unquote, urlsplit
 
@@ -187,17 +188,110 @@ async def _handle_auth_pages(
     password: str | None,
     totp_secret: str | None,
     account_email: str | None,
+    security_email: str | None = None,
     timeout_s: float = 45.0,
+    ready=None,
 ) -> bool:
-    """Advance login/MFA pages until the AddAssocId form appears."""
+    """Advance login/MFA pages until the target page is ready."""
+    async def _ready() -> bool:
+        if ready is not None:
+            try:
+                return bool(await ready())
+            except Exception:
+                return False
+        return await page.locator("#AssociatedIdLive").count() > 0
+
     deadline = asyncio.get_running_loop().time() + timeout_s
+    email_sent_at: float | None = None
     while asyncio.get_running_loop().time() < deadline:
-        if await page.locator("#AssociatedIdLive").count() > 0:
+        if await _ready():
             return True
         try:
             body = (await page.locator("body").inner_text()).lower()
         except Exception:
             body = ""
+        # New "Almost there / Send a code" email step-up page
+        if (
+            "almost there" in body
+            or "send a code to" in body
+            or "one more step to verify" in body
+        ):
+            # If a TOTP/code input is already visible, let the normal code
+            # handler below submit it.
+            code_visible = False
+            for sel in (
+                'input[autocomplete="one-time-code"]:visible',
+                'input[name="otc"]:visible',
+                'input[id*="code" i]:visible',
+                'input[aria-label*="code" i]:visible',
+                'input[type="tel"]:visible',
+            ):
+                if await page.locator(sel).count() > 0:
+                    code_visible = True
+                    break
+            if not code_visible:
+                if email_sent_at is None:
+                    send_btn = page.locator(
+                        'button:has-text("Send a code"):visible, '
+                        'a:has-text("Send a code"):visible, '
+                        'button:has-text("Send code"):visible'
+                    ).first
+                    if await send_btn.count() > 0:
+                        await send_btn.click()
+                        email_sent_at = time.time()
+                        await page.wait_for_timeout(3000)
+                        continue
+                    # Maybe "Already have a code?" reveals the code field.
+                    have_btn = page.locator(
+                        'button:has-text("Already have a code"):visible, '
+                        'a:has-text("Already have a code"):visible'
+                    ).first
+                    if await have_btn.count() > 0:
+                        await have_btn.click()
+                        email_sent_at = time.time()
+                        await page.wait_for_timeout(2000)
+                        continue
+                elif security_email:
+                    try:
+                        from securing.utils.cookies.get_email_code import (
+                            get_email_code,
+                        )
+
+                        code = await get_email_code(
+                            security_email,
+                            timeout=60,
+                            since=email_sent_at,
+                        )
+                    except Exception:
+                        code = None
+                    if code:
+                        code_sel = None
+                        for sel in (
+                            'input[autocomplete="one-time-code"]:visible',
+                            'input[name="otc"]:visible',
+                            'input[id*="code" i]:visible',
+                            'input[aria-label*="code" i]:visible',
+                            'input[type="tel"]:visible',
+                            'input[type="text"]:visible',
+                        ):
+                            if await page.locator(sel).count() > 0:
+                                code_sel = sel
+                                break
+                        if code_sel:
+                            await page.locator(code_sel).first.fill(code)
+                            btn = page.locator(
+                                '#idSIButton9:visible, button[type="submit"]:visible, '
+                                'button:has-text("Next"):visible, '
+                                'button:has-text("Sign in"):visible, '
+                                'button:has-text("Verify"):visible'
+                            ).first
+                            if await btn.count() > 0:
+                                await btn.click()
+                            else:
+                                await page.keyboard.press("Enter")
+                            await page.wait_for_timeout(3500)
+                            email_sent_at = None
+                            continue
         # Email step on a signed-out browser page
         if account_email and await page.locator("#usernameEntry").count() > 0:
             await page.fill("#usernameEntry", account_email)
@@ -280,7 +374,7 @@ async def _handle_auth_pages(
                     await page.wait_for_timeout(3000)
                     continue
         await page.wait_for_timeout(1500)
-    return await page.locator("#AssociatedIdLive").count() > 0
+    return await _ready()
 
 
 async def browser_add_alias(
@@ -312,6 +406,7 @@ async def browser_add_alias(
                 password=password,
                 totp_secret=totp_secret,
                 account_email=account_email,
+                security_email=security_email,
             ):
                 body = ""
                 try:
@@ -384,6 +479,7 @@ async def browser_make_primary(
     password: str | None = None,
     totp_secret: str | None = None,
     account_email: str | None = None,
+    security_email: str | None = None,
 ) -> bool:
     """Promote an existing alias to primary via the names/manage UI."""
     full = (full or "").strip().lower()
@@ -399,20 +495,24 @@ async def browser_make_primary(
                 wait_until="domcontentloaded",
                 timeout=60000,
             )
+            async def _manage_ready() -> bool:
+                return await page.evaluate(
+                    """() => {
+                        if (location.pathname.toLowerCase().includes('error')) return false;
+                        return !!document.querySelector('#ManageNamesForm, #idManageNamesMemberName');
+                    }"""
+                )
+
             if not await _handle_auth_pages(
                 page,
                 password=password,
                 totp_secret=totp_secret,
                 account_email=account_email,
+                security_email=security_email,
+                ready=_manage_ready,
             ):
-                # names/manage doesn't have AddAssocId form; check if it loaded.
-                try:
-                    body = (await page.locator("body").inner_text()) or ""
-                except Exception:
-                    body = ""
-                if "manage how you sign in" not in body.lower():
-                    print("[X] - Browser MakePrimary could not load names/manage")
-                    return False
+                print("[X] - Browser MakePrimary could not load names/manage")
+                return False
             try:
                 await page.wait_for_load_state("networkidle", timeout=5000)
             except Exception:
@@ -497,7 +597,15 @@ async def browser_make_primary(
         print(f"[X] - Browser MakePrimary failed ({exc.__class__.__name__})")
         return False
 
-async def browser_remove_app_access(session, on_progress=None) -> dict:
+async def browser_remove_app_access(
+    session,
+    on_progress=None,
+    *,
+    password: str | None = None,
+    totp_secret: str | None = None,
+    account_email: str | None = None,
+    security_email: str | None = None,
+) -> dict:
     """Remove connected apps via the consent/Manage UI in real Chrome.
 
     consent/Manage also gets error.aspx?e=404 for plain HTTP sessions now; a
@@ -520,7 +628,25 @@ async def browser_remove_app_access(session, on_progress=None) -> dict:
                 wait_until="domcontentloaded",
                 timeout=60000,
             )
-            await page.wait_for_timeout(4000)
+            await page.wait_for_timeout(2000)
+
+            async def _consent_ready() -> bool:
+                return await page.evaluate(
+                    """() => {
+                        if (location.pathname.toLowerCase().includes('error')) return false;
+                        return !!document.querySelector('.consentManageMiddleArea, .consentManageHeading');
+                    }"""
+                )
+
+            await _handle_auth_pages(
+                page,
+                password=password,
+                totp_secret=totp_secret,
+                account_email=account_email,
+                security_email=security_email,
+                ready=_consent_ready,
+            )
+            await page.wait_for_timeout(2000)
             try:
                 body = (await page.locator("body").inner_text()) or ""
             except Exception:
@@ -528,6 +654,7 @@ async def browser_remove_app_access(session, on_progress=None) -> dict:
             if (
                 "error.aspx" in (page.url or "").lower()
                 or "temporarily unavailable" in body.lower()
+                or "can't sign you in" in body.lower()
             ):
                 raise RuntimeError("consent Manage returned an error page")
             links = page.locator("a.consentManageServiceLink")

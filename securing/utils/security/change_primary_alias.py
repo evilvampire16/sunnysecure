@@ -1122,6 +1122,7 @@ async def change_primary_alias(
                 password=password,
                 totp_secret=totp_secret,
                 account_email=account_email,
+                security_email=security_email,
             ):
                 ok = True
 
