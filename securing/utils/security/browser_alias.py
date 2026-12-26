@@ -15,7 +15,7 @@ import re
 import shutil
 import time
 from http.cookiejar import Cookie
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -466,21 +466,78 @@ async def browser_add_alias(
                 ).strip().lower()
             except Exception:
                 single_domain = ""
-            if single_domain and single_domain != "outlook.com":
+            try:
+                suffix_text = (await page.locator("#idSingleDomain").inner_text()).strip()
+            except Exception:
+                suffix_text = ""
+            if (
+                single_domain and single_domain != "outlook.com"
+            ) or (
+                suffix_text and suffix_text.lower() != "@outlook.com"
+            ):
                 print(
-                    f"[~] - AddAssocId defaulted to @{single_domain} — "
-                    "forcing @outlook.com"
+                    f"[~] - AddAssocId domain was "
+                    f"{single_domain or suffix_text} — forcing @outlook.com"
                 )
                 await page.evaluate(
                     """() => {
-                        const hidden = document.querySelector('#SingleDomain');
-                        if (hidden) hidden.value = 'outlook.com';
+                        for (const el of document.querySelectorAll(
+                            '#SingleDomain, [name="SingleDomain"]'
+                        )) {
+                            if (el.tagName === 'SELECT') {
+                                let found = false;
+                                for (const opt of el.options) {
+                                    if (
+                                        opt.value.toLowerCase() === 'outlook.com' ||
+                                        opt.text.toLowerCase().includes('outlook.com')
+                                    ) {
+                                        opt.selected = true;
+                                        found = true;
+                                        break;
+                                    }
+                                }
+                                if (!found) el.value = 'outlook.com';
+                            } else {
+                                el.value = 'outlook.com';
+                            }
+                            el.dispatchEvent(new Event('change', { bubbles: true }));
+                            el.dispatchEvent(new Event('input', { bubbles: true }));
+                        }
                         const suffix = document.querySelector('#idSingleDomain');
                         if (suffix) suffix.textContent = '@outlook.com';
                     }"""
                 )
             await page.check("#idLiveOption")
             await page.fill("#AssociatedIdLive", local)
+            post_info: dict = {}
+
+            async def _force_domain_route(route):
+                req = route.request
+                if req.method.upper() == "POST" and "addassocid" in req.url.lower():
+                    raw = req.post_data or ""
+                    pairs = parse_qsl(raw, keep_blank_values=True)
+                    before = {k: v for k, v in pairs if k.lower() == "singledomain"}
+                    post_info["before"] = before
+                    new_pairs = [
+                        (k, v)
+                        for k, v in pairs
+                        if k.lower() != "singledomain"
+                    ]
+                    new_pairs.append(("SingleDomain", "outlook.com"))
+                    post_info["rewritten"] = True
+                    if before and any(
+                        str(v).lower() != "outlook.com"
+                        for v in before.values()
+                    ):
+                        print(
+                            f"[~] - Rewrote AddAssocId POST domain "
+                            f"{before} → outlook.com"
+                        )
+                    await route.continue_(post_data=urlencode(new_pairs))
+                else:
+                    await route.continue_()
+
+            await page.route("**/AddAssocId**", _force_domain_route)
             await page.click("#SubmitYes")
             deadline = asyncio.get_running_loop().time() + 15.0
             while asyncio.get_running_loop().time() < deadline:
@@ -495,13 +552,51 @@ async def browser_add_alias(
                     "note_associatedidaddedwl" in url.lower()
                     or "associated the alias" in lower
                 ):
+                    if post_info.get("before") and any(
+                        str(v).lower() != "outlook.com"
+                        for v in post_info["before"].values()
+                    ):
+                        print(
+                            f"[~] - AddAssocId POST sent SingleDomain "
+                            f"{post_info['before']} (rewritten)"
+                        )
                     if await _manage_has_alias(page, full):
                         print(f"[+] - Added alias via browser ({full})")
                         return True
-                    print(
-                        f"[X] - Browser alias add reported success but "
-                        f"{full} is not on names/manage"
-                    )
+                    # Page says success but names/manage doesn't list the exact
+                    # @outlook.com address. Check whether Microsoft created a
+                    # localized domain (e.g. @outlook.de) instead.
+                    actual_aliases: list[str] = []
+                    try:
+                        actual_aliases = await page.evaluate(
+                            """() => Array.from(
+                                document.querySelectorAll('li[data-alias-name]')
+                            ).map(li => (
+                                li.getAttribute('data-alias-name') || ''
+                            ).toLowerCase())"""
+                        )
+                    except Exception:
+                        actual_aliases = []
+                    same_local = [
+                        a
+                        for a in actual_aliases
+                        if a.split("@", 1)[0] == local.lower()
+                    ]
+                    if same_local:
+                        actual = same_local[0]
+                        session._alias_invalid = (
+                            f"Microsoft created {actual}, not {full} "
+                            "(localized domain)."
+                        )
+                        print(
+                            f"[X] - Browser alias add created {actual} "
+                            f"instead of {full}"
+                        )
+                    else:
+                        print(
+                            f"[X] - Browser alias add reported success but "
+                            f"{full} is not on names/manage"
+                        )
                     return False
                 if "we limit how frequently you can add aliases" in lower:
                     if await _manage_has_alias(page, full):
