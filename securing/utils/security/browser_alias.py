@@ -461,6 +461,25 @@ async def browser_add_alias(
             except Exception:
                 pass
             await page.wait_for_timeout(1000)
+            try:
+                single_domain = (
+                    await page.input_value("#SingleDomain")
+                ).strip().lower()
+            except Exception:
+                single_domain = ""
+            if single_domain and single_domain != "outlook.com":
+                print(
+                    f"[~] - AddAssocId defaulted to @{single_domain} — "
+                    "forcing @outlook.com"
+                )
+                await page.evaluate(
+                    """() => {
+                        const hidden = document.querySelector('#SingleDomain');
+                        if (hidden) hidden.value = 'outlook.com';
+                        const suffix = document.querySelector('#idSingleDomain');
+                        if (suffix) suffix.textContent = '@outlook.com';
+                    }"""
+                )
             await page.check("#idLiveOption")
             await page.fill("#AssociatedIdLive", local)
             await page.click("#SubmitYes")
@@ -477,8 +496,14 @@ async def browser_add_alias(
                     "note_associatedidaddedwl" in url.lower()
                     or "associated the alias" in lower
                 ):
-                    print(f"[+] - Added alias via browser ({full})")
-                    return True
+                    if await _manage_has_alias(page, full):
+                        print(f"[+] - Added alias via browser ({full})")
+                        return True
+                    print(
+                        f"[X] - Browser alias add reported success but "
+                        f"{full} is not on names/manage"
+                    )
+                    return False
                 if "we limit how frequently you can add aliases" in lower:
                     if await _manage_has_alias(page, full):
                         print(
@@ -499,6 +524,13 @@ async def browser_add_alias(
                     errs = []
                 err_text = " ".join(e.strip() for e in errs if e and e.strip())
                 if err_text:
+                    if "already an alias" in err_text.lower():
+                        if await _manage_has_alias(page, full):
+                            print(
+                                f"[+] - Alias already present ({full}) — "
+                                "continuing to MakePrimary"
+                            )
+                            return True
                     if "limit how frequently" in err_text.lower():
                         if await _manage_has_alias(page, full):
                             print(
