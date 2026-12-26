@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Loader2, XCircle } from "lucide-react";
 import { toast } from "sonner";
-import { notifyOtpPrompt } from "@/lib/otpAlert";
+import { notifyOtpPrompt, notifySecureResult } from "@/lib/otpAlert";
 import { useAuth } from "@/lib/auth";
 import {
   ActiveFlowContext,
@@ -128,6 +128,7 @@ export function DashboardShell({ tab }: { tab: Tab }) {
           setActiveFlowState(null);
           toast.error(detail);
           addNotification("Secure flow ended", detail);
+          notifySecureResult(false, "Secure failed", detail);
           return;
         }
         const data = await res.json();
@@ -144,11 +145,14 @@ export function DashboardShell({ tab }: { tab: Tab }) {
             toast("Secure cancelled", { description: detail });
             addNotification("Secure cancelled", detail);
           } else if (data.ok) {
+            const title = `Secure complete${mc ? ` — ${mc}` : ""}`;
             toast.success(`Secured successfully${mc ? ` — ${mc}` : ""}`);
             addNotification("Secure complete", mc || detail);
+            notifySecureResult(true, title, detail);
           } else {
             toast.error("Secure failed", { description: detail });
             addNotification("Secure failed", detail);
+            notifySecureResult(false, "Secure failed", detail);
           }
           return;
         }

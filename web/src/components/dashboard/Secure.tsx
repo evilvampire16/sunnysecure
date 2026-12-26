@@ -24,7 +24,11 @@ import {
 import { toast } from "sonner";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { NotificationContext, authHeaders, useActiveFlow, type ActiveFlow } from "./context";
-import { notifyOtpPrompt, requestOtpNotificationPermission } from "@/lib/otpAlert";
+import {
+  notifyOtpPrompt,
+  notifySecureResult,
+  requestOtpNotificationPermission,
+} from "@/lib/otpAlert";
 import { SimpleSelect } from "@/components/ui/select";
 
 type Method =
@@ -651,6 +655,7 @@ function SecureForm({
         description: detail || "Completed successfully",
       });
       addNotification(title, detail || "Completed successfully");
+      notifySecureResult(true, title, detail || "Completed successfully");
     } else if (message.toLowerCase().startsWith("cancelled")) {
       toast("Secure cancelled", { description: message });
       addNotification("Secure cancelled", message);
@@ -663,6 +668,7 @@ function SecureForm({
         description: message,
       });
       addNotification(title, message);
+      notifySecureResult(false, title, message);
     }
   }
 
