@@ -470,94 +470,162 @@ async def browser_add_alias(
             except Exception:
                 pass
             await page.wait_for_timeout(1000)
-            try:
-                single_domain = (
-                    await page.input_value("#SingleDomain")
-                ).strip().lower()
-            except Exception:
-                single_domain = ""
-            try:
-                suffix_text = (await page.locator("#idSingleDomain").inner_text()).strip()
-            except Exception:
-                suffix_text = ""
-            if (
-                single_domain and single_domain != "outlook.com"
-            ) or (
-                suffix_text and suffix_text.lower() != "@outlook.com"
-            ):
-                print(
-                    f"[~] - AddAssocId domain was "
-                    f"{single_domain or suffix_text} — forcing @outlook.com"
-                )
-                await page.evaluate(
-                    """() => {
-                        for (const el of document.querySelectorAll(
-                            '#SingleDomain, [name="SingleDomain"]'
-                        )) {
-                            if (el.tagName === 'SELECT') {
-                                let found = false;
-                                for (const opt of el.options) {
-                                    if (
-                                        opt.value.toLowerCase() === 'outlook.com' ||
-                                        opt.text.toLowerCase().includes('outlook.com')
-                                    ) {
-                                        opt.selected = true;
-                                        found = true;
-                                        break;
-                                    }
-                                }
-                                if (!found) el.value = 'outlook.com';
-                            } else {
-                                el.value = 'outlook.com';
-                            }
-                            el.dispatchEvent(new Event('change', { bubbles: true }));
-                            el.dispatchEvent(new Event('input', { bubbles: true }));
-                        }
-                        for (const sel of document.querySelectorAll('select')) {
-                            for (const opt of sel.options) {
-                                const ov = (opt.value || '').toLowerCase();
-                                const ot = (opt.text || '').toLowerCase();
-                                if (
-                                    ov === 'outlook.com' ||
-                                    ot.includes('@outlook.com') ||
-                                    ot.includes('outlook.com')
-                                ) {
-                                    sel.value = opt.value;
-                                    sel.dispatchEvent(new Event('change', { bubbles: true }));
-                                    break;
-                                }
-                            }
-                        }
-                        const suffix = document.querySelector('#idSingleDomain');
-                        if (suffix) suffix.textContent = '@outlook.com';
-                    }"""
-                )
             await page.check("#idLiveOption")
             await page.fill("#AssociatedIdLive", local)
-            # Rebuild the SingleDomain field inside the actual form so it
-            # cannot be omitted, disabled, or overwritten by page JS.
+            # The AddAssocId page has a domain selection control (@outlook.de /
+            # @outlook.com on localized accounts). Handle native selects,
+            # custom comboboxes, radios, and hidden domain fields generically.
+            domain_debug: list[str] = []
+            try:
+                controls = await page.evaluate(
+                    """() => {
+                        const out = [];
+                        document.querySelectorAll('select').forEach((sel) => {
+                            out.push({
+                                kind: 'select',
+                                id: sel.id || '',
+                                name: sel.name || '',
+                                options: Array.from(sel.options).map(
+                                    (o) => [o.value, o.text]
+                                ),
+                            });
+                        });
+                        document.querySelectorAll(
+                            'input[type="radio"], [role="combobox"], [role="listbox"], button'
+                        ).forEach((el) => {
+                            const txt = (el.innerText || el.value || '')
+                                .trim()
+                                .slice(0, 80);
+                            if (/outlook|domain/i.test(txt + ' ' + (el.id || '') + ' ' + (el.name || ''))) {
+                                out.push({
+                                    kind: el.tagName.toLowerCase(),
+                                    id: el.id || '',
+                                    name: el.name || '',
+                                    text: txt,
+                                });
+                            }
+                        });
+                        return out;
+                    }"""
+                )
+                domain_debug = [str(c)[:180] for c in controls[:8]]
+            except Exception:
+                controls = []
+            # Pick outlook.com in every native <select> that offers it.
+            for _sel_i in range(await page.locator("select").count()):
+                sel = page.locator("select").nth(_sel_i)
+                try:
+                    options = await sel.evaluate(
+                        """(s) => Array.from(s.options).map(
+                            (o) => ({ value: o.value, text: o.text })
+                        )"""
+                    )
+                    pick = None
+                    for opt in options:
+                        val = (opt.get("value") or "").lower()
+                        txt = (opt.get("text") or "").lower()
+                        if (
+                            val == "outlook.com"
+                            or "@outlook.com" in txt
+                            or "outlook.com" in txt
+                        ):
+                            pick = opt.get("value")
+                            break
+                    if pick is not None:
+                        await sel.select_option(value=pick)
+                        await sel.dispatch_event("change")
+                        print(
+                            f"[~] - Selected domain option outlook.com in "
+                            f"{await sel.get_attribute('id') or await sel.get_attribute('name') or 'select'}"
+                        )
+                except Exception:
+                    continue
+            # Custom dropdown/button showing @outlook.de: open it and choose
+            # the @outlook.com option if present.
+            try:
+                domain_btn = page.locator(
+                    '[role="combobox"]:visible, [aria-haspopup="listbox"]:visible, '
+                    'button:has-text("@outlook"):visible'
+                ).first
+                if await domain_btn.count() > 0:
+                    btn_txt = (await domain_btn.inner_text()).strip()
+                    if "outlook.com" not in btn_txt.lower():
+                        await domain_btn.click()
+                        await page.wait_for_timeout(800)
+                        opt = page.locator(
+                            '[role="option"]:visible:has-text("outlook.com"), '
+                            'li:visible:has-text("outlook.com"), '
+                            'button:visible:has-text("@outlook.com")'
+                        ).first
+                        if await opt.count() > 0:
+                            await opt.click()
+                            await page.wait_for_timeout(500)
+                            print(
+                                f"[~] - Selected @outlook.com from domain dropdown "
+                                f"(was {btn_txt[:30]})"
+                            )
+                        else:
+                            await page.keyboard.press("Escape")
+            except Exception:
+                pass
+            # Check any outlook.com radio option.
+            try:
+                radio = page.locator(
+                    'label:has-text("outlook.com") input[type="radio"]'
+                ).first
+                if await radio.count() > 0 and not await radio.is_checked():
+                    await radio.check()
+            except Exception:
+                pass
+            # Force all hidden/domain-named inputs + suffix, and rebuild the
+            # submitted SingleDomain field inside the form.
             await page.evaluate(
                 """(local) => {
                     const live = document.querySelector('#AssociatedIdLive');
                     const form = live ? live.closest('form') : null;
-                    if (!form) return;
-                    form.querySelectorAll(
-                        'input[name="SingleDomain"], #SingleDomain'
-                    ).forEach((el) => el.remove());
-                    const input = document.createElement('input');
-                    input.type = 'hidden';
-                    input.id = 'SingleDomain';
-                    input.name = 'SingleDomain';
-                    input.value = 'outlook.com';
-                    form.appendChild(input);
-                    const radio = document.querySelector('#idLiveOption');
-                    if (radio) radio.checked = true;
-                    live.value = local;
+                    document.querySelectorAll(
+                        'input'
+                    ).forEach((el) => {
+                        const key = ((el.name || '') + ' ' + (el.id || '')).toLowerCase();
+                        if (key.includes('domain')) {
+                            el.disabled = false;
+                            if (el.tagName === 'SELECT') {
+                                for (const opt of el.options) {
+                                    if (
+                                        (opt.value || '').toLowerCase() === 'outlook.com' ||
+                                        (opt.text || '').toLowerCase().includes('outlook.com')
+                                    ) {
+                                        el.value = opt.value;
+                                        break;
+                                    }
+                                }
+                            } else {
+                                el.value = 'outlook.com';
+                            }
+                            el.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+                    });
+                    if (form) {
+                        form.querySelectorAll(
+                            'input[name="SingleDomain"], #SingleDomain'
+                        ).forEach((el) => el.remove());
+                        const input = document.createElement('input');
+                        input.type = 'hidden';
+                        input.id = 'SingleDomain';
+                        input.name = 'SingleDomain';
+                        input.value = 'outlook.com';
+                        form.appendChild(input);
+                        const radio = document.querySelector('#idLiveOption');
+                        if (radio) radio.checked = true;
+                        if (live) live.value = local;
+                    }
                     const suffix = document.querySelector('#idSingleDomain');
                     if (suffix) suffix.textContent = '@outlook.com';
                 }""",
                 local,
             )
+            if domain_debug:
+                print(f"[~] - Domain controls: {domain_debug}")
             post_info: dict = {}
 
             async def _force_domain_route(route):
@@ -565,22 +633,39 @@ async def browser_add_alias(
                 if req.method.upper() == "POST" and "addassocid" in req.url.lower():
                     raw = req.post_data or ""
                     pairs = parse_qsl(raw, keep_blank_values=True)
-                    before = {k: v for k, v in pairs if k.lower() == "singledomain"}
-                    post_info["before"] = before
-                    new_pairs = [
-                        (k, v)
+                    before_domain = {
+                        k: v
                         for k, v in pairs
-                        if k.lower() != "singledomain"
-                    ]
-                    new_pairs.append(("SingleDomain", "outlook.com"))
+                        if "domain" in k.lower()
+                        or re.search(r"outlook\.[a-z]{2,3}", str(v), re.I)
+                    }
+                    post_info["before"] = before_domain
+                    new_pairs = []
+                    for k, v in pairs:
+                        kl = k.lower()
+                        if "domain" in kl:
+                            new_pairs.append((k, "outlook.com"))
+                        elif re.search(r"@?outlook\.[a-z]{2,3}", str(v), re.I) and kl in (
+                            "associatedidlive",
+                            "associatedideasi",
+                        ):
+                            new_pairs.append(
+                                (k, re.sub(r"@?outlook\.[a-z]{2,3}", "", str(v), flags=re.I))
+                            )
+                        else:
+                            new_pairs.append((k, v))
+                    if not any("domain" in k.lower() for k, _ in new_pairs):
+                        new_pairs.append(("SingleDomain", "outlook.com"))
                     post_info["rewritten"] = True
-                    if before and any(
-                        str(v).lower() != "outlook.com"
-                        for v in before.values()
-                    ):
+                    if before_domain:
                         print(
                             f"[~] - Rewrote AddAssocId POST domain "
-                            f"{before} → outlook.com"
+                            f"{before_domain} → outlook.com"
+                        )
+                    else:
+                        print(
+                            "[~] - AddAssocId POST had no domain field — "
+                            "adding SingleDomain=outlook.com"
                         )
                     body = urlencode(new_pairs)
                     headers = dict(req.headers)
