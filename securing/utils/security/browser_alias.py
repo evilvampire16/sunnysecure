@@ -503,6 +503,21 @@ async def browser_add_alias(
                             el.dispatchEvent(new Event('change', { bubbles: true }));
                             el.dispatchEvent(new Event('input', { bubbles: true }));
                         }
+                        for (const sel of document.querySelectorAll('select')) {
+                            for (const opt of sel.options) {
+                                const ov = (opt.value || '').toLowerCase();
+                                const ot = (opt.text || '').toLowerCase();
+                                if (
+                                    ov === 'outlook.com' ||
+                                    ot.includes('@outlook.com') ||
+                                    ot.includes('outlook.com')
+                                ) {
+                                    sel.value = opt.value;
+                                    sel.dispatchEvent(new Event('change', { bubbles: true }));
+                                    break;
+                                }
+                            }
+                        }
                         const suffix = document.querySelector('#idSingleDomain');
                         if (suffix) suffix.textContent = '@outlook.com';
                     }"""
