@@ -1210,6 +1210,21 @@ async def secure(
                 if not changed:
                     kept = account_info["microsoft"]["email"]
                     account_info["microsoft"]["primary_alias_replaced"] = False
+                    _alias_err = (
+                        getattr(session, "_alias_invalid", None)
+                        or getattr(session, "_alias_last_error", None)
+                    )
+                    if not _alias_err and getattr(
+                        session, "_alias_add_rate_limited", False
+                    ):
+                        _alias_err = (
+                            "Microsoft temporarily limited adding aliases — "
+                            "wait a few minutes and retry."
+                        )
+                    if _alias_err:
+                        account_info["microsoft"][
+                            "primary_alias_error"
+                        ] = str(_alias_err)
                     print(
                         f"[X] - Failed to change Primary Email after "
                         f"{max_alias_attempts} attempts (keeping {kept}; "

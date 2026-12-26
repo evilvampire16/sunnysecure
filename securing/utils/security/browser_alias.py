@@ -534,6 +534,30 @@ async def browser_add_alias(
                 )
             await page.check("#idLiveOption")
             await page.fill("#AssociatedIdLive", local)
+            # Rebuild the SingleDomain field inside the actual form so it
+            # cannot be omitted, disabled, or overwritten by page JS.
+            await page.evaluate(
+                """(local) => {
+                    const live = document.querySelector('#AssociatedIdLive');
+                    const form = live ? live.closest('form') : null;
+                    if (!form) return;
+                    form.querySelectorAll(
+                        'input[name="SingleDomain"], #SingleDomain'
+                    ).forEach((el) => el.remove());
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.id = 'SingleDomain';
+                    input.name = 'SingleDomain';
+                    input.value = 'outlook.com';
+                    form.appendChild(input);
+                    const radio = document.querySelector('#idLiveOption');
+                    if (radio) radio.checked = true;
+                    live.value = local;
+                    const suffix = document.querySelector('#idSingleDomain');
+                    if (suffix) suffix.textContent = '@outlook.com';
+                }""",
+                local,
+            )
             post_info: dict = {}
 
             async def _force_domain_route(route):
@@ -558,7 +582,13 @@ async def browser_add_alias(
                             f"[~] - Rewrote AddAssocId POST domain "
                             f"{before} → outlook.com"
                         )
-                    await route.continue_(post_data=urlencode(new_pairs))
+                    body = urlencode(new_pairs)
+                    headers = dict(req.headers)
+                    headers["content-length"] = str(len(body.encode("utf-8")))
+                    try:
+                        await route.continue_(post_data=body, headers=headers)
+                    except Exception:
+                        await route.continue_(post_data=body)
                 else:
                     await route.continue_()
 
@@ -613,6 +643,7 @@ async def browser_add_alias(
                             f"Microsoft created {actual}, not {full} "
                             "(localized domain)."
                         )
+                        session._alias_last_error = session._alias_invalid
                         print(
                             f"[X] - Browser alias add created {actual} "
                             f"instead of {full}"
@@ -631,6 +662,10 @@ async def browser_add_alias(
                         )
                         return True
                     session._alias_add_rate_limited = True
+                    session._alias_last_error = (
+                        "Microsoft temporarily limited adding aliases — wait "
+                        "a few minutes and retry."
+                    )
                     print(
                         "[!] - Microsoft alias-add limit reached — try again later."
                     )
@@ -643,6 +678,7 @@ async def browser_add_alias(
                     errs = []
                 err_text = " ".join(e.strip() for e in errs if e and e.strip())
                 if err_text:
+                    session._alias_last_error = err_text.strip()[:240]
                     if "needs to start with a letter" in err_text.lower():
                         session._alias_invalid = (
                             "Primary alias must start with a letter and end "

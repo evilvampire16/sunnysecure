@@ -537,7 +537,15 @@ def rejection_reason(account_info: dict | None, *, cfg: dict | None = None) -> s
             kept = str(ms.get("email") or "").strip() or "unknown"
             # When replace fails, kept == submitted (login never switched to sunny@).
             # Wording used to look like a no-op bug ("still X; submitted X").
+            alias_err = str(ms.get("primary_alias_error") or "").strip()
             if kept.lower() == old.lower():
+                if alias_err:
+                    return (
+                        f"Failed to replace primary email — {alias_err} "
+                        f"Login is still the original address ({kept}). "
+                        "Password/security email may already be changed; "
+                        "account returned (no payout)."
+                    )
                 return (
                     "Failed to replace primary email after retries — "
                     f"login is still the original address ({kept}). "

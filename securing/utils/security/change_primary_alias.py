@@ -1012,6 +1012,9 @@ async def change_primary_alias(
                         "change_primary_alias: skipping second elevate on i5600"
                     )
         if not canary:
+            session._alias_last_error = (
+                "Could not open names/manage (missing canary)."
+            )
             print(f"[X] - Failed to change primary alias ({full}) — no canary")
             logger.error(
                 "change_primary_alias: no canary (manage len=%s login_hint=%s)",
@@ -1145,6 +1148,10 @@ async def change_primary_alias(
             )
             return True
 
+        if not getattr(session, "_alias_last_error", None):
+            session._alias_last_error = (
+                f"Microsoft did not accept {full} as the new primary alias."
+            )
         print(f"[X] - Failed to change primary alias ({full})")
         return False
 
