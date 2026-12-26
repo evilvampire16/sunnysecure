@@ -99,6 +99,17 @@ def _flow_response(current_flow_id: str, state: dict) -> dict:
     credentials = state.get("credentials")
     action = state.get("action")
     action_fields = {"action": action} if action else {}
+    if state.get("cancelled"):
+        return {
+            "status": "done",
+            "ok": False,
+            "cancelled": True,
+            "detail": "Cancelled by you. Steps already applied remain.",
+            "step": step,
+            "steps": steps,
+            "credentials": credentials,
+            **action_fields,
+        }
     fut = state.get("otp_future")
     if fut is not None and not fut.done():
         return {
@@ -313,7 +324,9 @@ async def finish_existing_flow(body: FinishFlowRequest, user: str = Depends(requ
             state["error"] = f"{exc.__class__.__name__}: {exc}"
         finally:
             steps = state.setdefault("steps", [])
-            if state.get("error"):
+            if state.get("cancelled"):
+                final = "Cancelled"
+            elif state.get("error"):
                 final = "Failed"
             else:
                 res = state.get("result")
@@ -373,7 +386,9 @@ async def add_totp_flow(body: TotpFlowRequest, user: str = Depends(require_auth)
         finally:
             steps = state.setdefault("steps", [])
             res = state.get("result")
-            if state.get("error"):
+            if state.get("cancelled"):
+                final = "Cancelled"
+            elif state.get("error"):
                 final = "Failed"
             elif isinstance(res, dict) and res.get("totp_only"):
                 final = "Authenticator added"
@@ -448,7 +463,9 @@ def _start_account_action_flow(
         finally:
             steps = state.setdefault("steps", [])
             res = state.get("result")
-            if state.get("error"):
+            if state.get("cancelled"):
+                final = "Cancelled"
+            elif state.get("error"):
                 final = "Failed"
             elif isinstance(res, dict) and res.get("failed"):
                 final = "Failed"
@@ -597,7 +614,9 @@ async def secure_recovery_flow(body: RecoveryFlowRequest, user: str = Depends(re
         finally:
             if state.get("step"):
                 steps = state.setdefault("steps", [])
-                if state.get("error"):
+                if state.get("cancelled"):
+                    final = "Cancelled"
+                elif state.get("error"):
                     final = "Failed"
                 else:
                     res = state.get("result")
@@ -655,6 +674,35 @@ async def get_recovery_flow(flow_id: str, user: str = Depends(require_auth)):
         404,
         "Securing flow not found or expired. Start the flow again.",
     )
+
+
+@router.post("/api/secure/recovery-flow/{flow_id}/cancel")
+async def cancel_recovery_flow(flow_id: str, user: str = Depends(require_auth)):
+    state = _FLOWS.get(flow_id)
+    if not state:
+        with DBConnection() as db:
+            saved = db.get_secure_flow(flow_id)
+        if saved:
+            response = saved.get("response") if isinstance(saved.get("response"), dict) else {}
+            if response.get("cancelled"):
+                return response
+            raise HTTPException(409, "Flow already finished or expired.")
+        raise HTTPException(404, "Securing flow not found or expired.")
+    task = state.get("task")
+    if task is None or task.done() or state.get("cancelled"):
+        return _flow_response(flow_id, state)
+    state["cancelled"] = True
+    state["step"] = "Cancelled"
+    steps = state.setdefault("steps", [])
+    if not steps or steps[-1] != "Cancelled":
+        steps.append("Cancelled")
+    fut = state.get("otp_future")
+    if fut is not None and not fut.done():
+        fut.cancel()
+    state["otp_future"] = None
+    task.cancel()
+    _persist_flow(flow_id, state)
+    return _flow_response(flow_id, state)
 
 
 @router.post("/api/secure/recovery-flow/{flow_id}/otp")

@@ -15,6 +15,42 @@ export function useNotifications() {
   return useContext(NotificationContext);
 }
 
+export type ActiveFlow = {
+  flowId: string;
+  kind: "secure";
+  tab: Tab;
+  methodId?: string;
+  title: string;
+  email?: string;
+  step?: string;
+  steps?: string[];
+  status?: "pending" | "otp_required" | "done";
+  otpEmail?: string;
+  credentials?: {
+    security_email?: string;
+    password?: string;
+    recovery_code?: string;
+    auth_secret?: string | null;
+  } | null;
+  createdAt: number;
+};
+
+export const ActiveFlowContext = createContext<{
+  activeFlow: ActiveFlow | null;
+  setActiveFlow: (flow: ActiveFlow | null) => void;
+  updateActiveFlow: (patch: Partial<ActiveFlow>) => void;
+  clearActiveFlow: () => void;
+}>({
+  activeFlow: null,
+  setActiveFlow: () => {},
+  updateActiveFlow: () => {},
+  clearActiveFlow: () => {},
+});
+
+export function useActiveFlow() {
+  return useContext(ActiveFlowContext);
+}
+
 export function authHeaders(): HeadersInit {
   const token = getAuthToken();
   return token ? { Authorization: `Bearer ${token}` } : {};

@@ -377,6 +377,42 @@ async def _handle_auth_pages(
     return await _ready()
 
 
+
+async def _manage_has_alias(page, full: str) -> bool:
+    try:
+        await page.goto(
+            "https://account.live.com/names/manage",
+            wait_until="domcontentloaded",
+            timeout=60000,
+        )
+        await page.wait_for_timeout(2500)
+        row = page.locator(f'li[data-alias-name="{full.lower()}"]')
+        if await row.count() > 0:
+            return True
+        body = ((await page.locator("body").inner_text()) or "").lower()
+        return full.lower() in body
+    except Exception:
+        return False
+
+
+async def _manage_primary_is(page, full: str) -> bool:
+    try:
+        await page.goto(
+            "https://account.live.com/names/manage",
+            wait_until="domcontentloaded",
+            timeout=60000,
+        )
+        await page.wait_for_timeout(2500)
+        primary = page.locator("#idManageNamesMemberName")
+        if await primary.count() > 0:
+            txt = ((await primary.first.inner_text()) or "").lower()
+            if full.lower() in txt and "primary" in txt:
+                return True
+        body = ((await page.locator("body").inner_text()) or "").lower()
+        return full.lower() in body and f"{full.lower()} (primary)" in body.replace("\n", " ")
+    except Exception:
+        return False
+
 async def browser_add_alias(
     session,
     local: str,
@@ -444,6 +480,12 @@ async def browser_add_alias(
                     print(f"[+] - Added alias via browser ({full})")
                     return True
                 if "we limit how frequently you can add aliases" in lower:
+                    if await _manage_has_alias(page, full):
+                        print(
+                            f"[+] - Alias present after refresh ({full}) — "
+                            "ignoring stale alias-add limit error"
+                        )
+                        return True
                     session._alias_add_rate_limited = True
                     print(
                         "[!] - Microsoft alias-add limit reached — try again later."
@@ -457,9 +499,15 @@ async def browser_add_alias(
                     errs = []
                 err_text = " ".join(e.strip() for e in errs if e and e.strip())
                 if err_text:
-                    print(f"[X] - Browser alias add rejected: {err_text[:200]}")
                     if "limit how frequently" in err_text.lower():
+                        if await _manage_has_alias(page, full):
+                            print(
+                                f"[+] - Alias present after refresh ({full}) — "
+                                "ignoring stale alias-add limit error"
+                            )
+                            return True
                         session._alias_add_rate_limited = True
+                    print(f"[X] - Browser alias add rejected: {err_text[:200]}")
                     return False
             print("[X] - Browser alias add timed out waiting for result")
             return False
@@ -576,7 +624,17 @@ async def browser_make_primary(
                 ):
                     print(f"[+] - Promoted alias via browser ({full})")
                     return True
-                if "was unable to make" in lower or "temporarily unavailable" in lower:
+                if (
+                    "was unable to make" in lower
+                    or "temporarily unavailable" in lower
+                    or "limit how frequently" in lower
+                ):
+                    if await _manage_primary_is(page, full):
+                        print(
+                            f"[+] - Primary confirmed after refresh ({full}) — "
+                            "ignoring stale Microsoft error"
+                        )
+                        return True
                     print("[X] - Browser MakePrimary was rejected by Microsoft")
                     return False
             # Final page check
@@ -586,6 +644,12 @@ async def browser_make_primary(
                 body = ""
             if "(primary)" in body.lower() and full in body.lower():
                 print(f"[+] - Promoted alias via browser ({full})")
+                return True
+            if await _manage_primary_is(page, full):
+                print(
+                    f"[+] - Primary confirmed after refresh ({full}) — "
+                    "ignoring stale Microsoft error"
+                )
                 return True
             print(f"[X] - Browser MakePrimary timed out ({full})")
             return False

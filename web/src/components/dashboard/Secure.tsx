@@ -22,7 +22,7 @@ import {
   Lock,
 } from "lucide-react";
 import { toast } from "sonner";
-import { NotificationContext, authHeaders } from "./context";
+import { NotificationContext, authHeaders, useActiveFlow, type ActiveFlow } from "./context";
 import { SimpleSelect } from "@/components/ui/select";
 
 type Method =
@@ -516,6 +516,17 @@ function SecureForm({
   onBack: () => void;
 }) {
   const { addNotification } = useContext(NotificationContext);
+  const { activeFlow, setActiveFlow, updateActiveFlow, clearActiveFlow } =
+    useActiveFlow();
+  const mountedRef = useRef(true);
+  const lastPolledRef = useRef<string | null>(null);
+  const stoppedFlowRef = useRef<string | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(
     null,
@@ -626,6 +637,8 @@ function SecureForm({
     const detail = [mcName ? `Minecraft: ${mcName}` : "", extraDetail || ""]
       .filter(Boolean)
       .join(" · ");
+    if (!mountedRef.current) return;
+    clearActiveFlow();
     if (ok) {
       const title =
         method.id === "totp"
@@ -635,6 +648,9 @@ function SecureForm({
         description: detail || "Completed successfully",
       });
       addNotification(title, detail || "Completed successfully");
+    } else if (message.toLowerCase().startsWith("cancelled")) {
+      toast("Secure cancelled", { description: message });
+      addNotification("Secure cancelled", message);
     } else {
       const title =
         method.id === "totp"
@@ -650,18 +666,34 @@ function SecureForm({
   async function pollFlow(id: string) {
     try {
       while (true) {
+        if (!mountedRef.current || stoppedFlowRef.current === id) return;
         const res = await fetch(`/api/secure/recovery-flow/${id}`, {
           headers: authHeaders(),
         });
+        if (!mountedRef.current || stoppedFlowRef.current === id) return;
         if (!res.ok) {
           const errData = await res.json().catch(() => null);
           finish(false, errData?.detail || "Failed to secure account.");
           return;
         }
         const data = await res.json();
+        if (!mountedRef.current || stoppedFlowRef.current === id) return;
         if (Array.isArray(data.steps)) setSteps(data.steps);
         if (data.step) setCurrentStep(data.step);
         if (data.credentials) setEarlyCreds(data.credentials);
+        const patch: Partial<ActiveFlow> = {
+          status:
+            data.status === "otp_required"
+              ? "otp_required"
+              : data.status === "done"
+                ? "done"
+                : "pending",
+        };
+        if (Array.isArray(data.steps)) patch.steps = data.steps;
+        if (data.step) patch.step = data.step;
+        if (data.email) patch.otpEmail = data.email;
+        if (data.credentials) patch.credentials = data.credentials;
+        updateActiveFlow(patch);
         if (data.status === "otp_required") {
           setOtpEmail(data.email || "");
           setOtpRequired(true);
@@ -694,6 +726,43 @@ function SecureForm({
         err instanceof Error ? err.message : "Failed to secure account.",
       );
     }
+  }
+
+  useEffect(() => {
+    if (!activeFlow) return;
+    if (activeFlow.methodId && activeFlow.methodId !== method.id) return;
+    setFlowId(activeFlow.flowId);
+    if (Array.isArray(activeFlow.steps) && activeFlow.steps.length) {
+      setSteps(activeFlow.steps);
+    }
+    if (activeFlow.step) setCurrentStep(activeFlow.step);
+    if (activeFlow.credentials) setEarlyCreds(activeFlow.credentials);
+    setOtpEmail(activeFlow.otpEmail || "");
+    setOtpRequired(activeFlow.status === "otp_required");
+    setLoading(activeFlow.status === "pending");
+    if (
+      (activeFlow.status === "pending" ||
+        activeFlow.status === "otp_required") &&
+      lastPolledRef.current !== activeFlow.flowId
+    ) {
+      lastPolledRef.current = activeFlow.flowId;
+      void pollFlow(activeFlow.flowId);
+    }
+  }, [activeFlow?.flowId, activeFlow?.status]);
+
+  async function cancelFlow() {
+    if (!flowId) return;
+    stoppedFlowRef.current = flowId;
+    try {
+      await fetch(`/api/secure/recovery-flow/${flowId}/cancel`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+    } catch {
+      // Even if the cancel request fails, stop showing the local run.
+    }
+    clearActiveFlow();
+    finish(false, "Cancelled by you. Steps already applied remain.");
   }
 
   async function onSubmit(e: React.FormEvent) {
@@ -782,6 +851,24 @@ function SecureForm({
         }
         const data = await res.json();
         setFlowId(data.flow_id);
+        lastPolledRef.current = data.flow_id;
+        stoppedFlowRef.current = null;
+        setActiveFlow({
+          flowId: data.flow_id,
+          kind: "secure",
+          tab: "secure",
+          methodId: method.id,
+          title: method.title,
+          email:
+            method.id === "totp"
+              ? totpAccounts.find((a) => a.account_id === totpAccountId)
+                  ?.ms_email || ""
+              : email,
+          step: "Starting secure flow…",
+          steps: ["Starting secure flow…"],
+          status: "pending",
+          createdAt: Date.now(),
+        });
         await pollFlow(data.flow_id);
       } catch (err) {
         finish(
@@ -1424,18 +1511,30 @@ function SecureForm({
                   Run status
                 </h3>
               </div>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] ${runStatusMeta.badge}`}
-              >
+              <div className="flex items-center gap-1.5">
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${runStatusMeta.dot} ${
-                    runState === "running" || runState === "otp"
-                      ? "animate-pulse"
-                      : ""
-                  }`}
-                />
-                {runStatusMeta.label}
-              </span>
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] ${runStatusMeta.badge}`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${runStatusMeta.dot} ${
+                      runState === "running" || runState === "otp"
+                        ? "animate-pulse"
+                        : ""
+                    }`}
+                  />
+                  {runStatusMeta.label}
+                </span>
+                {(loading || otpRequired) && flowId && (
+                  <button
+                    type="button"
+                    onClick={cancelFlow}
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-destructive/40 bg-destructive/10 px-2 text-[10px] font-semibold uppercase tracking-[0.06em] text-destructive-foreground transition-colors hover:bg-destructive/20"
+                  >
+                    <CircleX className="h-3 w-3" />
+                    Cancel
+                  </button>
+                )}
+              </div>
             </div>
             <div className="px-4 py-4">
               {!hasRun && (
@@ -1877,9 +1976,15 @@ function AccountCheckCard() {
 }
 
 export function Secure() {
+  const { activeFlow } = useActiveFlow();
   const [selected, setSelected] = useState<Method | null>(null);
   const [view, setView] = useState<"single" | "bulk" | "check">("single");
-  const current = methods.find((m) => m.id === selected);
+  useEffect(() => {
+    if (activeFlow?.methodId) {
+      setSelected(activeFlow.methodId as Method);
+    }
+  }, [activeFlow?.methodId]);
+  const current = methods.find((m) => m.id === (selected || activeFlow?.methodId));
 
   if (current) {
     return (
