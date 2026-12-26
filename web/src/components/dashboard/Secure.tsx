@@ -667,75 +667,102 @@ function SecureForm({
   }
 
   async function pollFlow(id: string) {
-    try {
-      while (true) {
-        if (!mountedRef.current || stoppedFlowRef.current === id) return;
-        const res = await fetch(`/api/secure/recovery-flow/${id}`, {
+    while (true) {
+      if (!mountedRef.current || stoppedFlowRef.current === id) return;
+      let res: Response;
+      try {
+        res = await fetch(`/api/secure/recovery-flow/${id}`, {
           headers: authHeaders(),
         });
+      } catch {
         if (!mountedRef.current || stoppedFlowRef.current === id) return;
-        if (!res.ok) {
-          const errData = await res.json().catch(() => null);
-          finish(false, errData?.detail || "Failed to secure account.");
-          return;
-        }
-        const data = await res.json();
-        if (!mountedRef.current || stoppedFlowRef.current === id) return;
-        if (Array.isArray(data.steps)) setSteps(data.steps);
-        if (data.step) setCurrentStep(data.step);
-        if (data.credentials) setEarlyCreds(data.credentials);
-        const patch: Partial<ActiveFlow> = {
-          status:
-            data.status === "otp_required"
-              ? "otp_required"
-              : data.status === "done"
-                ? "done"
-                : "pending",
-        };
-        if (Array.isArray(data.steps)) patch.steps = data.steps;
-        if (data.step) patch.step = data.step;
-        if (data.email) patch.otpEmail = data.email;
-        if (data.credentials) patch.credentials = data.credentials;
-        updateActiveFlow(patch);
-        if (data.status === "otp_required") {
-          const alertKey = `${id}:${data.email || ""}`;
-          if (otpAlertedRef.current !== alertKey) {
-            otpAlertedRef.current = alertKey;
-            notifyOtpPrompt(data.email || undefined);
-          }
-          setOtpEmail(data.email || "");
-          setOtpRequired(true);
-          setLoading(false);
-          return;
-        }
-        if (data.status === "done") {
-          if (data.ok) {
-            if (data.summary) setSummary(data.summary);
-            const mcName = data.summary?.mc_name || data.mc_name;
-            const primary = data.summary?.primary_email;
-            finish(
-              true,
-              method.id === "totp"
-                ? `Authenticator added${data.summary?.auth_secret ? " — secret saved to account" : ""}.`
-                : `Secured successfully${mcName ? ` — ${mcName}` : ""}.`,
-              mcName,
-              primary ? `Primary: ${primary}` : undefined,
-            );
-          } else {
-            finish(false, data.detail || "Failed to secure account.");
-          }
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 1200));
+        setCurrentStep("Connection lost — waiting to reconnect…");
+        updateActiveFlow({ step: "Connection lost — waiting to reconnect…" });
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        continue;
       }
-    } catch (err) {
-      finish(
-        false,
-        err instanceof Error ? err.message : "Failed to secure account.",
-      );
+      if (!mountedRef.current || stoppedFlowRef.current === id) return;
+      if (!res.ok) {
+        if (res.status >= 500 || res.status === 429) {
+          setCurrentStep("Server busy — retrying…");
+          updateActiveFlow({ step: "Server busy — retrying…" });
+          await new Promise((resolve) => setTimeout(resolve, 2500));
+          continue;
+        }
+        const errData = await res.json().catch(() => null);
+        finish(false, errData?.detail || "Failed to secure account.");
+        return;
+      }
+      let data: {
+        steps?: string[];
+        step?: string;
+        credentials?: ActiveFlow["credentials"];
+        status?: string;
+        email?: string;
+        ok?: boolean;
+        detail?: string;
+        mc_name?: string;
+        summary?: {
+          mc_name?: string | null;
+          primary_email?: string | null;
+          auth_secret?: string | null;
+        };
+      };
+      try {
+        data = await res.json();
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        continue;
+      }
+      if (!mountedRef.current || stoppedFlowRef.current === id) return;
+      if (Array.isArray(data.steps)) setSteps(data.steps);
+      if (data.step) setCurrentStep(data.step);
+      if (data.credentials) setEarlyCreds(data.credentials);
+      const patch: Partial<ActiveFlow> = {
+        status:
+          data.status === "otp_required"
+            ? "otp_required"
+            : data.status === "done"
+              ? "done"
+              : "pending",
+      };
+      if (Array.isArray(data.steps)) patch.steps = data.steps;
+      if (data.step) patch.step = data.step;
+      if (data.email) patch.otpEmail = data.email;
+      if (data.credentials) patch.credentials = data.credentials;
+      updateActiveFlow(patch);
+      if (data.status === "otp_required") {
+        const alertKey = `${id}:${data.email || ""}`;
+        if (otpAlertedRef.current !== alertKey) {
+          otpAlertedRef.current = alertKey;
+          notifyOtpPrompt(data.email || undefined);
+        }
+        setOtpEmail(data.email || "");
+        setOtpRequired(true);
+        setLoading(false);
+        return;
+      }
+      if (data.status === "done") {
+        if (data.ok) {
+          if (data.summary) setSummary(data.summary);
+          const mcName = data.summary?.mc_name || data.mc_name;
+          const primary = data.summary?.primary_email;
+          finish(
+            true,
+            method.id === "totp"
+              ? `Authenticator added${data.summary?.auth_secret ? " — secret saved to account" : ""}.`
+              : `Secured successfully${mcName ? ` — ${mcName}` : ""}.`,
+            mcName,
+            primary ? `Primary: ${primary}` : undefined,
+          );
+        } else {
+          finish(false, data.detail || "Failed to secure account.");
+        }
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1200));
     }
   }
-
   useEffect(() => {
     if (!activeFlow) return;
     if (activeFlow.methodId && activeFlow.methodId !== method.id) return;

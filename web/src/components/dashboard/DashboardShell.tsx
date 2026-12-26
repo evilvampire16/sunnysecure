@@ -114,6 +114,15 @@ export function DashboardShell({ tab }: { tab: Tab }) {
         });
         if (!alive) return;
         if (!res.ok) {
+          if (res.status >= 500 || res.status === 429) {
+            setActiveFlowState((prev) =>
+              prev && prev.flowId === flowId
+                ? { ...prev, step: "Server busy — retrying…" }
+                : prev,
+            );
+            timer = window.setTimeout(tick, 2500);
+            return;
+          }
           const err = await res.json().catch(() => null);
           const detail = err?.detail || "Securing flow expired.";
           setActiveFlowState(null);
@@ -162,7 +171,14 @@ export function DashboardShell({ tab }: { tab: Tab }) {
         );
         timer = window.setTimeout(tick, 1200);
       } catch {
-        if (alive) timer = window.setTimeout(tick, 2000);
+        if (alive) {
+          setActiveFlowState((prev) =>
+            prev && prev.flowId === flowId
+              ? { ...prev, step: "Connection lost — waiting to reconnect…" }
+              : prev,
+          );
+          timer = window.setTimeout(tick, 2500);
+        }
       }
     };
     timer = window.setTimeout(tick, 500);
