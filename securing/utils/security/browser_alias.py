@@ -189,7 +189,7 @@ async def _handle_auth_pages(
     totp_secret: str | None,
     account_email: str | None,
     security_email: str | None = None,
-    timeout_s: float = 45.0,
+    timeout_s: float = 180.0,
     ready=None,
 ) -> bool:
     """Advance login/MFA pages until the target page is ready."""
@@ -210,47 +210,27 @@ async def _handle_auth_pages(
             body = (await page.locator("body").inner_text()).lower()
         except Exception:
             body = ""
-        # New "Almost there / Send a code" email step-up page
-        if (
-            "almost there" in body
-            or "send a code to" in body
-            or "one more step to verify" in body
-        ):
-            # If a TOTP/code input is already visible, let the normal code
-            # handler below submit it.
-            code_visible = False
+
+        async def _visible_code_input():
             for sel in (
                 'input[autocomplete="one-time-code"]:visible',
                 'input[name="otc"]:visible',
                 'input[id*="code" i]:visible',
                 'input[aria-label*="code" i]:visible',
                 'input[type="tel"]:visible',
+                'input[inputmode="numeric"]:visible',
+                'input[type="text"]:visible',
             ):
-                if await page.locator(sel).count() > 0:
-                    code_visible = True
-                    break
-            if email_sent_at is None and not code_visible:
-                send_btn = page.locator(
-                    'button:has-text("Send a code"):visible, '
-                    'a:has-text("Send a code"):visible, '
-                    'button:has-text("Send code"):visible'
-                ).first
-                if await send_btn.count() > 0:
-                    await send_btn.click()
-                    email_sent_at = time.time()
-                    await page.wait_for_timeout(3000)
-                    continue
-                # Maybe "Already have a code?" reveals the code field.
-                have_btn = page.locator(
-                    'button:has-text("Already have a code"):visible, '
-                    'a:has-text("Already have a code"):visible'
-                ).first
-                if await have_btn.count() > 0:
-                    await have_btn.click()
-                    email_sent_at = time.time()
-                    await page.wait_for_timeout(2000)
-                    continue
-            elif email_sent_at is not None and code_visible and security_email:
+                loc = page.locator(sel)
+                if await loc.count() > 0:
+                    return loc.first, sel
+            return None, None
+
+        # After requesting an email OTP, submit it on whichever code page
+        # Microsoft shows next (the wording often changes from "Almost there").
+        if email_sent_at is not None and security_email:
+            code_input, _code_sel = await _visible_code_input()
+            if code_input is not None:
                 try:
                     from securing.utils.cookies.get_email_code import (
                         get_email_code,
@@ -258,39 +238,66 @@ async def _handle_auth_pages(
 
                     code = await get_email_code(
                         security_email,
-                        timeout=60,
+                        timeout=90,
                         since=email_sent_at,
                     )
                 except Exception:
                     code = None
                 if code:
-                    code_sel = None
-                    for sel in (
-                        'input[autocomplete="one-time-code"]:visible',
-                        'input[name="otc"]:visible',
-                        'input[id*="code" i]:visible',
-                        'input[aria-label*="code" i]:visible',
-                        'input[type="tel"]:visible',
-                        'input[type="text"]:visible',
-                    ):
-                        if await page.locator(sel).count() > 0:
-                            code_sel = sel
-                            break
-                    if code_sel:
-                        await page.locator(code_sel).first.fill(code)
-                        btn = page.locator(
-                            '#idSIButton9:visible, button[type="submit"]:visible, '
-                            'button:has-text("Next"):visible, '
-                            'button:has-text("Sign in"):visible, '
-                            'button:has-text("Verify"):visible'
+                    await code_input.fill(code)
+                    btn = page.locator(
+                        '#idSIButton9:visible, button[type="submit"]:visible, '
+                        'button:has-text("Next"):visible, '
+                        'button:has-text("Sign in"):visible, '
+                        'button:has-text("Verify"):visible, '
+                        'button:has-text("Continue"):visible'
+                    ).first
+                    if await btn.count() > 0:
+                        await btn.click()
+                    else:
+                        await page.keyboard.press("Enter")
+                    await page.wait_for_timeout(3500)
+                    email_sent_at = None
+                    continue
+            await page.wait_for_timeout(1500)
+            continue
+
+        # New "Almost there / Send a code" email step-up page
+        if (
+            "almost there" in body
+            or "send a code to" in body
+            or "one more step to verify" in body
+        ):
+            code_input, _code_sel = await _visible_code_input()
+            if code_input is None:
+                send_btn = page.locator(
+                    'button:has-text("Send a code"):visible, '
+                    'a:has-text("Send a code"):visible, '
+                    '[role="button"]:has-text("Send a code"):visible, '
+                    'button:has-text("Send code"):visible'
+                ).first
+                if await send_btn.count() == 0:
+                    try:
+                        send_btn = page.get_by_text(
+                            "Send a code", exact=False
                         ).first
-                        if await btn.count() > 0:
-                            await btn.click()
-                        else:
-                            await page.keyboard.press("Enter")
-                        await page.wait_for_timeout(3500)
-                        email_sent_at = None
-                        continue
+                    except Exception:
+                        pass
+                if send_btn is not None and await send_btn.count() > 0:
+                    await send_btn.click()
+                    email_sent_at = time.time()
+                    await page.wait_for_timeout(3000)
+                    continue
+                have_btn = page.locator(
+                    'button:has-text("Already have a code"):visible, '
+                    'a:has-text("Already have a code"):visible, '
+                    '[role="button"]:has-text("Already have a code"):visible'
+                ).first
+                if await have_btn.count() > 0:
+                    await have_btn.click()
+                    email_sent_at = time.time()
+                    await page.wait_for_timeout(2000)
+                    continue
         # Email step on a signed-out browser page
         if account_email and await page.locator("#usernameEntry").count() > 0:
             await page.fill("#usernameEntry", account_email)
@@ -328,8 +335,11 @@ async def _handle_auth_pages(
                     continue
                 code_input = loc.first
                 break
-        if code_input is not None and totp_secret and (
-            "code" in body or "authenticator" in body or "verify" in body
+        if (
+            code_input is not None
+            and totp_secret
+            and email_sent_at is None
+            and ("code" in body or "authenticator" in body or "verify" in body)
         ):
             try:
                 from shared.gen_totp import fresh_totp
@@ -1028,7 +1038,7 @@ async def browser_warm_amc_session(
                 account_email=account_email,
                 security_email=security_email,
                 ready=_amc_ready,
-                timeout_s=60.0,
+                timeout_s=180.0,
             )
             if await _is_rate_limited():
                 session._amc_auth_rate_limited = True

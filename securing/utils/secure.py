@@ -25,7 +25,7 @@ from securing.utils.cookies.get_cookies import get_cookies
 from securing.utils.cookies.get_amrp import get_amrp
 from securing.utils.cookies.get_amc import get_amc
 from securing.utils.cookies.get_t import get_t
-from securing.utils.cookies.safe_cookies import iter_cookies
+from securing.utils.cookies.safe_cookies import iter_cookies, has_cookie
 
 from securing.utils.security.logout_all import logout_all
 from securing.utils.security.extra_cleanup import (
@@ -344,9 +344,71 @@ async def secure(
             except Exception:
                 logging.exception("secure progress callback failed")
     _progress("Checking Microsoft account tokens…")
-    
+
+    async def _warm_amc_session_if_missing() -> None:
+        try:
+            ready = has_cookie(session, "AMCSecAuth")
+        except Exception:
+            ready = True
+        if ready:
+            return
+        _progress("Completing Microsoft sign-in verification…")
+        from securing.utils.security.browser_alias import (
+            browser_warm_amc_session,
+        )
+
+        ms_now = account_info.get("microsoft") or {}
+        pwd = str(ms_now.get("password") or "").strip()
+        pwd = (
+            pwd
+            if pwd and pwd not in ("Couldn't Change!", "Unknown", "Failed")
+            else None
+        )
+        ts = str(ms_now.get("auth_secret") or "").strip()
+        ts = (
+            ts
+            if ts
+            and ts
+            not in ("Disabled", "Failed", "Unknown", "Couldn't Change!")
+            else None
+        )
+        sec = str(ms_now.get("security_email") or "").strip()
+        sec = (
+            sec
+            if sec and "@" in sec and sec != "Couldn't Change!"
+            else None
+        )
+        acct = (
+            str(
+                ms_now.get("email")
+                or ms_state.get("email")
+                or main_email
+                or ""
+            ).strip()
+            or None
+        )
+        warmed = await browser_warm_amc_session(
+            session,
+            password=pwd,
+            totp_secret=ts,
+            account_email=acct,
+            security_email=sec,
+        )
+        if not warmed:
+            if getattr(session, "_amc_auth_rate_limited", False):
+                raise RuntimeError(
+                    "Microsoft temporarily rate-limited sign-in attempts "
+                    "(80041002 — too many repeated attempts). Wait a few "
+                    "minutes, then retry."
+                )
+            raise RuntimeError(
+                "Could not complete Microsoft account sign-in verification. "
+                "Retry the flow."
+            )
+
     # Token needed to make API requests for the account
     try:
+        await _warm_amc_session_if_missing()
         verification_tokens = await get_amc(session)
     except Exception as exc:
         from securing.utils.proxy import format_exception_reason
