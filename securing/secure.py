@@ -60,6 +60,7 @@ def _reject_failure(email: str, reason: str, account: dict, *, credentials_chang
         "security_email": sec or "Couldn't Change!",
         "password": pwd or "Couldn't Change!",
         "recovery_code": rec or "Couldn't Change!",
+        "auth_secret": ms.get("auth_secret"),
         "username": mc.get("name"),
         "primary_alias_replaced": replaced,
     }

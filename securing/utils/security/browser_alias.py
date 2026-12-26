@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
 from http.cookiejar import Cookie
 from urllib.parse import unquote, urlsplit
@@ -495,3 +496,124 @@ async def browser_make_primary(
         logger.warning("browser_make_primary failed: %s", exc)
         print(f"[X] - Browser MakePrimary failed ({exc.__class__.__name__})")
         return False
+
+async def browser_remove_app_access(session, on_progress=None) -> dict:
+    """Remove connected apps via the consent/Manage UI in real Chrome.
+
+    consent/Manage also gets error.aspx?e=404 for plain HTTP sessions now; a
+    browser with the active cookies renders the app list and the Edit form.
+    """
+    def _progress(msg: str) -> None:
+        if on_progress:
+            try:
+                on_progress(msg)
+            except Exception:
+                pass
+
+    result = {"found": 0, "removed": [], "failed": [], "names": []}
+    pw = browser = context = None
+    try:
+        pw, browser, context, page = await _browser_page(session)
+        try:
+            await page.goto(
+                "https://account.live.com/consent/Manage?guat=1",
+                wait_until="domcontentloaded",
+                timeout=60000,
+            )
+            await page.wait_for_timeout(4000)
+            try:
+                body = (await page.locator("body").inner_text()) or ""
+            except Exception:
+                body = ""
+            if (
+                "error.aspx" in (page.url or "").lower()
+                or "temporarily unavailable" in body.lower()
+            ):
+                raise RuntimeError("consent Manage returned an error page")
+            links = page.locator("a.consentManageServiceLink")
+            count = await links.count()
+            clients: list[tuple[str, str, str]] = []
+            for i in range(count):
+                link = links.nth(i)
+                href = (await link.get_attribute("href")) or ""
+                cid_m = re.search(r"client_id=([A-Fa-f0-9]{16})", href)
+                if not cid_m:
+                    continue
+                name = ""
+                try:
+                    txt = (await link.inner_text()).strip()
+                    name = txt.split("\n", 1)[0].strip()
+                except Exception:
+                    pass
+                clients.append((cid_m.group(1), href, name))
+            result["found"] = len(clients)
+            result["names"] = [c[2] for c in clients if c[2]]
+            if not clients:
+                _progress("Privacy app access: none found")
+                return result
+            _progress(
+                f"Privacy app access: found {len(clients)} app(s) — removing…"
+            )
+            for cid, href, name in clients:
+                label = name or cid
+                if href.startswith("/"):
+                    href = "https://account.live.com" + href
+                try:
+                    await page.goto(
+                        href, wait_until="domcontentloaded", timeout=60000
+                    )
+                    await page.wait_for_timeout(1500)
+                    revoke = page.locator("#revokePermissions")
+                    if await revoke.count() > 0:
+                        await revoke.first.click()
+                    else:
+                        submitted = await page.evaluate(
+                            """() => {
+                                const f = document.querySelector('form[name="editConsentForm"]');
+                                if (!f) return false;
+                                f.submit();
+                                return true;
+                            }"""
+                        )
+                        if not submitted:
+                            raise RuntimeError("removal form missing")
+                    await page.wait_for_timeout(2500)
+                    await page.goto(
+                        "https://account.live.com/consent/Manage?guat=1",
+                        wait_until="domcontentloaded",
+                        timeout=60000,
+                    )
+                    await page.wait_for_timeout(2500)
+                    still = await page.locator(
+                        f'a.consentManageServiceLink[href*="{cid}"]'
+                    ).count()
+                    if still == 0:
+                        result["removed"].append(cid)
+                        print(f"[~] - Removed app access {label}")
+                        _progress(f"Privacy app access {label}: removed")
+                    else:
+                        result["failed"].append(cid)
+                        _progress(f"Privacy app access {label}: failed")
+                except Exception as exc:
+                    result["failed"].append(cid)
+                    _progress(
+                        f"Privacy app access {label}: failed "
+                        f"({exc.__class__.__name__})"
+                    )
+            summary = (
+                f"Privacy app access: removed {len(result['removed'])} "
+                f"of {len(clients)}"
+            )
+            if result["failed"]:
+                summary += f" ({len(result['failed'])} failed)"
+            _progress(summary)
+            return result
+        finally:
+            if pw is not None:
+                await _close_browser(session, pw, browser, context)
+    except Exception as exc:
+        logger.warning("browser_remove_app_access failed: %s", exc)
+        result["error"] = str(exc)
+        _progress(f"Privacy app access: check failed ({exc.__class__.__name__})")
+        return result
+

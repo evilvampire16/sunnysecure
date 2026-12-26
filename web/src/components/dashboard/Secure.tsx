@@ -555,6 +555,7 @@ function SecureForm({
     security_email?: string;
     password?: string;
     recovery_code?: string;
+    auth_secret?: string | null;
   } | null>(null);
   const [summary, setSummary] = useState<{
     primary_email?: string | null;
@@ -1581,7 +1582,9 @@ function SecureForm({
             <div className="space-y-2 rounded-md border border-[--accent]/40 bg-[--accent]/10 p-4">
               <p className="flex items-center gap-2 text-sm font-medium">
                 <FileKey className="h-4 w-4" />
-                Credentials ready. Save these now; securing continues.
+                {result && !result.ok
+                  ? "Credentials from this attempt. Save these now."
+                  : "Credentials ready. Save these now; securing continues."}
               </p>
               <div className="space-y-1 break-all font-mono text-xs">
                 <div>
@@ -1598,6 +1601,17 @@ function SecureForm({
                   <span className="text-muted-foreground">Recovery code: </span>
                   {earlyCreds.recovery_code || "—"}
                 </div>
+                {earlyCreds.auth_secret &&
+                !["Disabled", "Failed", "Unknown"].includes(
+                  earlyCreds.auth_secret,
+                ) ? (
+                  <div>
+                    <span className="text-muted-foreground">
+                      Authenticator secret:{" "}
+                    </span>
+                    {earlyCreds.auth_secret}
+                  </div>
+                ) : null}
               </div>
             </div>
           )}

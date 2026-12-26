@@ -770,7 +770,13 @@ async def secure(
         _progress("Removing passkeys, security proofs, and third-party sign-ins…")
         # Pass Keys / Windows Hello / FedCred (Samsung+Apple sign-in) / proofs
         if apicanary:
-            await remove_zyger(session, apicanary)
+            hello_ok = await remove_zyger(session, apicanary)
+            account_info["microsoft"]["windows_hello_reset"] = bool(hello_ok)
+            _progress(
+                "Windows Hello reset on all devices"
+                if hello_ok
+                else "Windows Hello reset: failed"
+            )
             # Sign in with Samsung/Apple/Google/… — RemoveFedCred, not DeleteProof
             try:
                 fed = await remove_fed_cred(session, apicanary)

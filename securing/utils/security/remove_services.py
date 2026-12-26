@@ -24,13 +24,26 @@ async def remove_services(session: httpx.AsyncClient, on_progress=None):
         _progress(f"Privacy app access: check failed ({exc.__class__.__name__})")
         return {"found": 0, "removed": [], "failed": [], "error": str(exc)}
 
+    body = uatRequest.text or ""
     client_ids = re.findall(
         r'client_id=([A-F0-9]{16})',
-        uatRequest.text or ""
+        body
     )
     client_ids = list(dict.fromkeys(client_ids))
 
     if not client_ids:
+        valid_page = (
+            "consentManageServiceLink" in body
+            or "Apps and services you" in body
+        ) and "temporarily unavailable" not in body.lower()
+        if not valid_page:
+            from securing.utils.security.browser_alias import (
+                browser_remove_app_access,
+            )
+
+            return await browser_remove_app_access(
+                session, on_progress=on_progress
+            )
         print("[+] - No Services Found")
         _progress("Privacy app access: none found")
         return {"found": 0, "removed": [], "failed": []}

