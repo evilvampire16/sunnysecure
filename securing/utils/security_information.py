@@ -450,7 +450,7 @@ async def _send_i5600_otc(
         except Exception:
             # Non-JSON 200 — treat as sent if not an obvious HTML error page
             if "sErrTxt" not in body and "<html" not in body.lower():
-                return True
+                return True, rate_limited
             continue
         if not isinstance(data, dict):
             continue
@@ -468,7 +468,7 @@ async def _send_i5600_otc(
                 purpose,
                 data.get("State", data.get("state")),
             )
-            return True
+            return True, rate_limited
         logging.warning(
             "security_information: GetOneTimeCode purpose=%s rejected (State=%s error=%s)",
             purpose,
