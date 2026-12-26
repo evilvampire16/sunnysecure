@@ -215,8 +215,6 @@ async def _secure_after_password_login(
     }
 
     try:
-        from securing.utils.cookies.safe_cookies import has_cookie
-
         _amc_ready = has_cookie(session, "AMCSecAuth") or has_cookie(
             session, "AMCSecAuthJWT"
         )
