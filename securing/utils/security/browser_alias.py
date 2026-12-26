@@ -1,0 +1,497 @@
+"""Browser-assisted primary alias changes.
+
+Microsoft's account.live.com AddAssocId flow now depends on browser-executed
+JavaScript (fraud-prevention cookies + auto-submitted SSO forms). The same
+logged-in cookies work in headless Chrome but plain HTTP gets
+``error.aspx?e=404`` / ``errcode=1078``. Reuse the active session cookies in
+Chrome to add the alias and promote it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+from http.cookiejar import Cookie
+from urllib.parse import unquote, urlsplit
+
+logger = logging.getLogger(__name__)
+
+_CHROME_CANDIDATES = (
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+)
+
+
+def _find_chrome() -> str | None:
+    for path in _CHROME_CANDIDATES:
+        if shutil.which(path):
+            return path
+    return (
+        shutil.which("google-chrome")
+        or shutil.which("chromium")
+        or shutil.which("chromium-browser")
+    )
+
+
+def _proxy_config(session) -> dict | None:
+    url = getattr(session, "_autosecure_proxy_url", None)
+    if not url:
+        return None
+    try:
+        parsed = urlsplit(str(url))
+        host = parsed.hostname
+        if not host:
+            return None
+        server = f"{parsed.scheme or 'http'}://{host}"
+        if parsed.port:
+            server += f":{parsed.port}"
+        cfg = {"server": server}
+        if parsed.username:
+            cfg["username"] = unquote(parsed.username)
+        if parsed.password:
+            cfg["password"] = unquote(parsed.password)
+        return cfg
+    except Exception:
+        return None
+
+
+def _browser_cookies(session) -> list[dict]:
+    out: list[dict] = []
+    try:
+        jar = session.cookies.jar
+    except Exception:
+        return out
+    for c in jar:
+        if not c.name or not c.domain:
+            continue
+        item = {
+            "name": c.name,
+            "value": c.value or "",
+            "domain": c.domain,
+            "path": c.path or "/",
+        }
+        if c.secure:
+            item["secure"] = True
+        if c.expires:
+            item["expires"] = float(c.expires)
+        out.append(item)
+    return out
+
+
+def _sync_cookies(session, cookies: list[dict]) -> None:
+    try:
+        jar = session.cookies.jar
+    except Exception:
+        return
+    for c in cookies:
+        domain = c.get("domain") or ""
+        name = c.get("name")
+        if not domain or not name:
+            continue
+        path = c.get("path") or "/"
+        value = c.get("value") or ""
+        try:
+            jar.clear(domain, path, name)
+        except Exception:
+            pass
+        try:
+            expires = c.get("expires")
+            expires = float(expires) if expires and expires > 0 else None
+            cookie = Cookie(
+                0,
+                name,
+                value,
+                None,
+                False,
+                domain,
+                domain.startswith("."),
+                domain.startswith("."),
+                path,
+                True,
+                bool(c.get("secure")),
+                expires,
+                expires is None,
+                None,
+                None,
+                {},
+                False,
+            )
+            jar.set_cookie(cookie)
+        except Exception:
+            continue
+
+
+async def _browser_page(session, timeout_ms: int = 60000):
+    """Start Chrome with the session cookies + proxy.
+
+    Returns ``(playwright, browser, context, page)``.
+    """
+    from playwright.async_api import async_playwright
+
+    chrome = _find_chrome()
+    if not chrome:
+        raise RuntimeError("Chrome/Chromium not installed")
+    pw = await async_playwright().start()
+    try:
+        launch_kwargs = {
+            "executable_path": chrome,
+            "headless": True,
+            "args": [
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-blink-features=AutomationControlled",
+            ],
+        }
+        browser = await pw.chromium.launch(**launch_kwargs)
+        ctx_kwargs = {"locale": "en-US", "viewport": {"width": 1280, "height": 1000}}
+        proxy = _proxy_config(session)
+        if proxy:
+            ctx_kwargs["proxy"] = proxy
+        context = await browser.new_context(**ctx_kwargs)
+        cookies = _browser_cookies(session)
+        if cookies:
+            await context.add_cookies(cookies)
+        page = await context.new_page()
+        page.set_default_timeout(timeout_ms)
+        return pw, browser, context, page
+    except Exception:
+        try:
+            await pw.stop()
+        except Exception:
+            pass
+        raise
+
+
+async def _close_browser(session, pw, browser, context) -> None:
+    try:
+        cookies = await context.cookies()
+        _sync_cookies(session, cookies)
+    except Exception:
+        pass
+    try:
+        await browser.close()
+    except Exception:
+        pass
+    try:
+        await pw.stop()
+    except Exception:
+        pass
+
+
+async def _handle_auth_pages(
+    page,
+    *,
+    password: str | None,
+    totp_secret: str | None,
+    account_email: str | None,
+    timeout_s: float = 45.0,
+) -> bool:
+    """Advance login/MFA pages until the AddAssocId form appears."""
+    deadline = asyncio.get_running_loop().time() + timeout_s
+    while asyncio.get_running_loop().time() < deadline:
+        if await page.locator("#AssociatedIdLive").count() > 0:
+            return True
+        try:
+            body = (await page.locator("body").inner_text()).lower()
+        except Exception:
+            body = ""
+        # Email step on a signed-out browser page
+        if account_email and await page.locator("#usernameEntry").count() > 0:
+            await page.fill("#usernameEntry", account_email)
+            await page.keyboard.press("Enter")
+            await page.wait_for_timeout(2500)
+            continue
+        # Password re-auth
+        if password and await page.locator('input[type="password"]:visible').count() > 0:
+            await page.fill('input[type="password"]:visible', password)
+            btn = page.locator(
+                '#idSIButton9:visible, button[type="submit"]:visible, '
+                'button:has-text("Next"):visible'
+            ).first
+            if await btn.count() > 0:
+                await btn.click()
+            else:
+                await page.keyboard.press("Enter")
+            await page.wait_for_timeout(3000)
+            continue
+        # Authenticator / email code step
+        code_input = None
+        for sel in (
+            'input[autocomplete="one-time-code"]:visible',
+            'input[name="otc"]:visible',
+            'input[id*="code" i]:visible',
+            'input[aria-label*="code" i]:visible',
+            'input[type="tel"]:visible',
+            'input[type="text"]:visible',
+        ):
+            loc = page.locator(sel)
+            if await loc.count() > 0:
+                if sel == 'input[type="text"]:visible' and (
+                    "code" not in body and "authenticator" not in body
+                ):
+                    continue
+                code_input = loc.first
+                break
+        if code_input is not None and totp_secret and (
+            "code" in body or "authenticator" in body or "verify" in body
+        ):
+            try:
+                from shared.gen_totp import fresh_totp
+
+                code = await fresh_totp(totp_secret)
+            except Exception:
+                code = None
+            if code:
+                await code_input.fill(code)
+                btn = page.locator(
+                    '#idSIButton9:visible, button[type="submit"]:visible, '
+                    'button:has-text("Next"):visible, button:has-text("Sign in"):visible'
+                ).first
+                if await btn.count() > 0:
+                    await btn.click()
+                else:
+                    await page.keyboard.press("Enter")
+                await page.wait_for_timeout(3500)
+                continue
+        # Keep me signed in / KMSI
+        if "stay signed in" in body or "signed in?" in body:
+            btn = page.locator(
+                '#idSIButton9:visible, button:has-text("Yes"):visible'
+            ).first
+            if await btn.count() > 0:
+                await btn.click()
+                await page.wait_for_timeout(3000)
+                continue
+        # Email proof confirmation (ask for address, then OTP)
+        if await page.locator("#proof-confirmation-email-input").count() > 0:
+            target = account_email
+            if not target:
+                logger.warning("browser_alias: proof confirmation without email")
+            if target:
+                await page.fill("#proof-confirmation-email-input", target)
+                btn = page.locator(
+                    'button[type="submit"]:visible, button:has-text("Send code"):visible'
+                ).first
+                if await btn.count() > 0:
+                    await btn.click()
+                    await page.wait_for_timeout(3000)
+                    continue
+        await page.wait_for_timeout(1500)
+    return await page.locator("#AssociatedIdLive").count() > 0
+
+
+async def browser_add_alias(
+    session,
+    local: str,
+    *,
+    password: str | None = None,
+    totp_secret: str | None = None,
+    account_email: str | None = None,
+    security_email: str | None = None,
+) -> bool:
+    """Create a new @outlook.com alias through the real AddAssocId page."""
+    local = (local or "").strip().split("@", 1)[0]
+    if not local:
+        return False
+    full = f"{local}@outlook.com"
+    pw = browser = context = None
+    try:
+        print("[~] - Retrying alias add in browser (AddAssocId requires JS session)…")
+        pw, browser, context, page = await _browser_page(session)
+        try:
+            await page.goto(
+                "https://account.live.com/AddAssocId",
+                wait_until="domcontentloaded",
+                timeout=60000,
+            )
+            if not await _handle_auth_pages(
+                page,
+                password=password,
+                totp_secret=totp_secret,
+                account_email=account_email,
+            ):
+                body = ""
+                try:
+                    body = (await page.locator("body").inner_text())[:200]
+                except Exception:
+                    pass
+                logger.warning(
+                    "browser_add_alias: AddAssocId form not reached (%s) %r",
+                    page.url[:120],
+                    body,
+                )
+                print("[X] - Browser alias add could not reach AddAssocId form")
+                return False
+            try:
+                await page.wait_for_load_state("networkidle", timeout=5000)
+            except Exception:
+                pass
+            await page.wait_for_timeout(1000)
+            await page.check("#idLiveOption")
+            await page.fill("#AssociatedIdLive", local)
+            await page.click("#SubmitYes")
+            deadline = asyncio.get_running_loop().time() + 15.0
+            while asyncio.get_running_loop().time() < deadline:
+                await page.wait_for_timeout(1000)
+                url = page.url or ""
+                try:
+                    body = (await page.locator("body").inner_text()) or ""
+                except Exception:
+                    body = ""
+                lower = body.lower()
+                if (
+                    "note_associatedidaddedwl" in url.lower()
+                    or "associated the alias" in lower
+                ):
+                    print(f"[+] - Added alias via browser ({full})")
+                    return True
+                if "we limit how frequently you can add aliases" in lower:
+                    session._alias_add_rate_limited = True
+                    print(
+                        "[!] - Microsoft alias-add limit reached — try again later."
+                    )
+                    return False
+                try:
+                    errs = await page.locator(
+                        ".alert-error:visible, [role='alert']:visible"
+                    ).all_inner_texts()
+                except Exception:
+                    errs = []
+                err_text = " ".join(e.strip() for e in errs if e and e.strip())
+                if err_text:
+                    print(f"[X] - Browser alias add rejected: {err_text[:200]}")
+                    if "limit how frequently" in err_text.lower():
+                        session._alias_add_rate_limited = True
+                    return False
+            print("[X] - Browser alias add timed out waiting for result")
+            return False
+        finally:
+            if pw is not None:
+                await _close_browser(session, pw, browser, context)
+    except Exception as exc:
+        logger.warning("browser_add_alias failed: %s", exc)
+        print(f"[X] - Browser alias add failed ({exc.__class__.__name__})")
+        return False
+
+
+async def browser_make_primary(
+    session,
+    full: str,
+    *,
+    password: str | None = None,
+    totp_secret: str | None = None,
+    account_email: str | None = None,
+) -> bool:
+    """Promote an existing alias to primary via the names/manage UI."""
+    full = (full or "").strip().lower()
+    if "@" not in full:
+        return False
+    pw = browser = context = None
+    try:
+        print(f"[~] - Retrying MakePrimary in browser ({full})…")
+        pw, browser, context, page = await _browser_page(session)
+        try:
+            await page.goto(
+                "https://account.live.com/names/manage",
+                wait_until="domcontentloaded",
+                timeout=60000,
+            )
+            if not await _handle_auth_pages(
+                page,
+                password=password,
+                totp_secret=totp_secret,
+                account_email=account_email,
+            ):
+                # names/manage doesn't have AddAssocId form; check if it loaded.
+                try:
+                    body = (await page.locator("body").inner_text()) or ""
+                except Exception:
+                    body = ""
+                if "manage how you sign in" not in body.lower():
+                    print("[X] - Browser MakePrimary could not load names/manage")
+                    return False
+            try:
+                await page.wait_for_load_state("networkidle", timeout=5000)
+            except Exception:
+                pass
+            await page.wait_for_timeout(1200)
+            row = page.locator(f'li[data-alias-name="{full}"]')
+            if await row.count() == 0:
+                row = page.locator("li.container", has_text=full)
+            if await row.count() == 0:
+                body = (await page.locator("body").inner_text()) or ""
+                if f"{full} (primary)" in body.replace("\n", " ").lower():
+                    return True
+                print(f"[X] - Browser MakePrimary: alias row missing ({full})")
+                return False
+            if "(primary)" in (await row.first.inner_text()).lower():
+                return True
+            link = row.first.locator("a.aliasMakePrimaryLink").first
+            if await link.count() == 0:
+                link = row.first.locator(
+                    '[data-aa-control="ManageNames.MakePrimary"]'
+                ).first
+            if await link.count() == 0:
+                print(f"[X] - Browser MakePrimary: Make primary link missing ({full})")
+                return False
+            await link.click()
+            await page.wait_for_timeout(1200)
+            # Confirm dialog: "Do you want to make this your primary alias?"
+            yes = page.locator(
+                '[role="dialog"]:visible button:has-text("Yes"), '
+                '[role="dialog"]:visible input[type="button"][value="Yes"], '
+                'button:visible:text-is("Yes"), input[type="button"]:visible[value="Yes"]'
+            ).first
+            if await yes.count() == 0:
+                # Some variants submit directly without a dialog.
+                try:
+                    body = (await page.locator("body").inner_text()) or ""
+                except Exception:
+                    body = ""
+                if "make this your primary alias" in body.lower():
+                    yes = page.locator(
+                        'button:has-text("Yes"):visible, '
+                        'input[type="button"]:visible[value="Yes"]'
+                    ).first
+            if await yes.count() > 0:
+                await yes.click()
+            deadline = asyncio.get_running_loop().time() + 12.0
+            while asyncio.get_running_loop().time() < deadline:
+                await page.wait_for_timeout(1000)
+                url = page.url or ""
+                try:
+                    body = (await page.locator("body").inner_text()) or ""
+                except Exception:
+                    body = ""
+                lower = body.lower()
+                if (
+                    "note_makeprimarysuccess" in url.lower()
+                    or "you've made" in lower
+                    or "primary alias" in lower
+                    and full in lower
+                    and "(primary)" in lower
+                ):
+                    print(f"[+] - Promoted alias via browser ({full})")
+                    return True
+                if "was unable to make" in lower or "temporarily unavailable" in lower:
+                    print("[X] - Browser MakePrimary was rejected by Microsoft")
+                    return False
+            # Final page check
+            try:
+                body = (await page.locator("body").inner_text()) or ""
+            except Exception:
+                body = ""
+            if "(primary)" in body.lower() and full in body.lower():
+                print(f"[+] - Promoted alias via browser ({full})")
+                return True
+            print(f"[X] - Browser MakePrimary timed out ({full})")
+            return False
+        finally:
+            if pw is not None:
+                await _close_browser(session, pw, browser, context)
+    except Exception as exc:
+        logger.warning("browser_make_primary failed: %s", exc)
+        print(f"[X] - Browser MakePrimary failed ({exc.__class__.__name__})")
+        return False

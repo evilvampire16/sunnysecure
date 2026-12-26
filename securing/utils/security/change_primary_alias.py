@@ -102,11 +102,20 @@ def _cookie_uaid(session: httpx.AsyncClient) -> str | None:
 
 
 def _signin_name_from_manage(html: str) -> str | None:
-    """Current primary / membername from names/manage $Config."""
+    """Current primary / membername from names/manage markup or $Config."""
+    m = re.search(
+        r'id=["\']idManageNamesMemberName["\'][^>]*>.*?<span[^>]*>([^<]+@[^<]+)</span>',
+        html or "",
+        re.DOTALL | re.I,
+    )
+    if m:
+        return html_unescape(m.group(1)).strip().lower()
     for key in ("membername", "MemberName", "sSigninName", "signInName"):
         val = _extract_json_str(html, key)
-        if val and "@" in val:
-            return val.strip().lower()
+        if val:
+            val = val.replace("\\u0040", "@").replace("\\u002e", ".")
+            if "@" in val:
+                return val.strip().lower()
     return None
 
 
@@ -1033,21 +1042,38 @@ async def change_primary_alias(
                 totp_secret=totp_secret,
             )
             if not added:
-                # One retry with a fresh manage canary
-                _, canary2, emails2 = await _get_manage(session)
-                if full.lower() in emails2:
-                    print(f"[+] - Alias present after add attempt ({full})")
-                elif canary2:
-                    added = await _add_outlook_alias(
-                        session,
-                        local,
-                        canary2,
-                        security_email=security_email,
-                        account_email=account_email,
-                        password=password,
-                        totp_secret=totp_secret,
-                    )
-                    if not added:
+                from securing.utils.security.browser_alias import (
+                    browser_add_alias,
+                )
+
+                added = await browser_add_alias(
+                    session,
+                    local,
+                    password=password,
+                    totp_secret=totp_secret,
+                    account_email=account_email,
+                    security_email=security_email,
+                )
+                if added:
+                    print(f"[+] - Alias added via browser ({full})")
+                elif not getattr(session, "_alias_add_rate_limited", False):
+                    # One retry with a fresh manage canary
+                    _, canary2, emails2 = await _get_manage(session)
+                    if full.lower() in emails2:
+                        print(f"[+] - Alias present after add attempt ({full})")
+                    elif canary2:
+                        added = await _add_outlook_alias(
+                            session,
+                            local,
+                            canary2,
+                            security_email=security_email,
+                            account_email=account_email,
+                            password=password,
+                            totp_secret=totp_secret,
+                        )
+                        if not added:
+                            return False
+                    else:
                         return False
                 else:
                     return False
@@ -1084,6 +1110,20 @@ async def change_primary_alias(
             if await _confirm_primary_switched(session, full, account_email):
                 return True
             await asyncio.sleep(1.5 * promo_try)
+
+        if not ok:
+            from securing.utils.security.browser_alias import (
+                browser_make_primary,
+            )
+
+            if await browser_make_primary(
+                session,
+                full,
+                password=password,
+                totp_secret=totp_secret,
+                account_email=account_email,
+            ):
+                ok = True
 
         # Final ground-truth — never trust MakePrimary JSON alone (sale2026025 case:
         # API reported fail, old Outlook deleted, sunny* became the only login).

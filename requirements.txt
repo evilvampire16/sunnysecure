@@ -15,3 +15,4 @@ slowapi
 argon2-cffi
 bitcoinlib
 cloudscraper
+playwright
