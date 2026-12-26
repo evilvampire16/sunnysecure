@@ -1320,12 +1320,13 @@ async def secure(
             existing_auth = str(
                 (account_info.get("microsoft") or {}).get("auth_secret") or ""
             )
-            if (
+            reuse_auth = bool(
                 pre_alias_auth_secret
                 and existing_auth
                 and existing_auth not in ("", "Disabled", "Failed", "Unknown")
                 and not require_2fa
-            ):
+            )
+            if reuse_auth:
                 _progress("Authenticator already added (2FA requirement off)")
                 print(f"[+] - Reusing authenticator ({existing_auth})")
             else:
@@ -1335,22 +1336,18 @@ async def secure(
                     else "Adding authenticator login method (2FA requirement off)…"
                 )
             try:
-                if (
-                    pre_alias_auth_secret
-                    and existing_auth
-                    and existing_auth not in ("", "Disabled", "Failed", "Unknown")
-                    and not require_2fa
-                ):
+                if reuse_auth:
                     auth = existing_auth
                 else:
                     auth = await add_authenticator(session, enable_tfa=require_2fa)
                 account_info["microsoft"]["auth_secret"] = auth
                 print(f"[+] - Added Authenticator ({auth})")
-                _progress(
-                    "Authenticator 2FA: added (2FA requirement enabled)"
-                    if require_2fa
-                    else "Authenticator added (2FA requirement off)"
-                )
+                if not reuse_auth:
+                    _progress(
+                        "Authenticator 2FA: added (2FA requirement enabled)"
+                        if require_2fa
+                        else "Authenticator added (2FA requirement off)"
+                    )
             except Exception as exc:
                 log.exception("add_authenticator failed")
                 print(f"[X] - Failed to add authenticator: {exc.__class__.__name__}: {exc}")

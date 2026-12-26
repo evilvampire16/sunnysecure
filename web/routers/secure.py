@@ -317,11 +317,14 @@ async def finish_existing_flow(body: FinishFlowRequest, user: str = Depends(requ
                 final = "Failed"
             else:
                 res = state.get("result")
-                mc_name = None
-                if isinstance(res, dict):
-                    mc = res.get("minecraft")
-                    mc_name = mc.get("name") if isinstance(mc, dict) else None
-                final = f"Finished — {mc_name}" if mc_name else "Finished"
+                if isinstance(res, dict) and res.get("failed"):
+                    final = "Failed"
+                else:
+                    mc_name = None
+                    if isinstance(res, dict):
+                        mc = res.get("minecraft")
+                        mc_name = mc.get("name") if isinstance(mc, dict) else None
+                    final = f"Finished — {mc_name}" if mc_name else "Finished"
             if not steps or steps[-1] != final:
                 steps.append(final)
             state["task"] = None
@@ -598,11 +601,14 @@ async def secure_recovery_flow(body: RecoveryFlowRequest, user: str = Depends(re
                     final = "Failed"
                 else:
                     res = state.get("result")
-                    mc_name = None
-                    if isinstance(res, dict):
-                        mc = res.get("minecraft")
-                        mc_name = mc.get("name") if isinstance(mc, dict) else None
-                    final = f"Finished — {mc_name}" if mc_name else "Finished"
+                    if isinstance(res, dict) and res.get("failed"):
+                        final = "Failed"
+                    else:
+                        mc_name = None
+                        if isinstance(res, dict):
+                            mc = res.get("minecraft")
+                            mc_name = mc.get("name") if isinstance(mc, dict) else None
+                        final = f"Finished — {mc_name}" if mc_name else "Finished"
                 if not steps or steps[-1] != final:
                     steps.append(final)
             state["task"] = None

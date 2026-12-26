@@ -191,7 +191,7 @@ async def _secure_after_password_login(
             "security_email": rextra.get("security_email", "Couldn't Change!"),
             "password": password,
             "recovery_code": rextra.get("recovery_code", "Couldn't Change!"),
-            "auth_secret": "Disabled",
+            "auth_secret": totp_secret or "Disabled",
             "firstName": "Failed to Get",
             "lastName": "Failed to Get",
             "fullName": "Failed to Get",
