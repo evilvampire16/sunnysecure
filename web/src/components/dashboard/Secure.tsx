@@ -2048,8 +2048,12 @@ export function Secure() {
   };
   useEffect(() => {
     const fromUrl = methods.find((m) => m.id === search.method);
-    if (fromUrl) setSelected(fromUrl.id);
-  }, [search.method]);
+    if (fromUrl) {
+      setSelected(fromUrl.id);
+    } else if (!activeFlow?.methodId) {
+      setSelected(null);
+    }
+  }, [search.method, activeFlow?.methodId]);
   useEffect(() => {
     if (search.view === "bulk" || search.view === "check") {
       setView(search.view);
