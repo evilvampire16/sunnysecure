@@ -214,6 +214,53 @@ async def _secure_after_password_login(
         },
     }
 
+    try:
+        from securing.utils.cookies.safe_cookies import has_cookie
+
+        _amc_ready = has_cookie(session, "AMCSecAuth") or has_cookie(
+            session, "AMCSecAuthJWT"
+        )
+    except Exception:
+        _amc_ready = True
+    if not _amc_ready:
+        _progress("Completing Microsoft sign-in verification…")
+        try:
+            from securing.utils.security.browser_alias import (
+                browser_warm_amc_session,
+            )
+
+            _warmed = await browser_warm_amc_session(
+                session,
+                password=password,
+                totp_secret=totp_secret,
+                account_email=email,
+                security_email=rextra.get("security_email"),
+            )
+        except Exception:
+            logging.exception("browser AMC warm failed for %s", email)
+            _warmed = False
+        if not _warmed:
+            if getattr(session, "_amc_auth_rate_limited", False):
+                _reason = (
+                    "Microsoft temporarily rate-limited sign-in attempts "
+                    "(80041002 — too many repeated attempts). Wait a few "
+                    "minutes, then retry."
+                )
+            else:
+                _reason = (
+                    "Could not complete Microsoft account sign-in "
+                    "verification. Retry the flow."
+                )
+            return _failure_result(
+                email,
+                _reason,
+                security_email=rextra.get("security_email"),
+                password=password,
+                recovery_code=rextra.get("recovery_code"),
+                error=_reason,
+                credentials_changed=False,
+            )
+
     _progress("Finishing account security settings…")
     secured = await secure(
         session=session,

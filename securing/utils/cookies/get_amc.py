@@ -41,6 +41,17 @@ async def scrape_token(session: httpx.AsyncClient, url: str) -> str | None:
         re.DOTALL,
     )
     if not token:
+        html = response.text or ""
+        if (
+            "80041002" in html
+            or "too many repeated authentication attempts" in html.lower()
+        ):
+            session._amc_auth_rate_limited = True
+            raise RuntimeError(
+                "Microsoft temporarily rate-limited sign-in attempts "
+                "(80041002 — too many repeated attempts). Wait a few minutes, "
+                "then retry."
+            )
         logging.warning("get_amc: no RequestVerificationToken on %s (url=%s)", url, response.url)
         return None
     return token.group(1)
@@ -113,6 +124,8 @@ async def get_amc(session: httpx.AsyncClient) -> dict:
             detail = format_exception_reason(exc)
             print(f"[X] - get_amc failed: {detail} [attempt {attempt}/3]")
             logging.warning("get_amc attempt %s failed: %s", attempt, detail)
+            if getattr(session, "_amc_auth_rate_limited", False):
+                raise
             if not is_proxy_transport_error(exc) and attempt >= 2:
                 raise
             await asyncio.sleep(1.2 * attempt)

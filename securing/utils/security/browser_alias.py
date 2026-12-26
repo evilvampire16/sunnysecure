@@ -229,69 +229,68 @@ async def _handle_auth_pages(
                 if await page.locator(sel).count() > 0:
                     code_visible = True
                     break
-            if not code_visible:
-                if email_sent_at is None:
-                    send_btn = page.locator(
-                        'button:has-text("Send a code"):visible, '
-                        'a:has-text("Send a code"):visible, '
-                        'button:has-text("Send code"):visible'
-                    ).first
-                    if await send_btn.count() > 0:
-                        await send_btn.click()
-                        email_sent_at = time.time()
-                        await page.wait_for_timeout(3000)
-                        continue
-                    # Maybe "Already have a code?" reveals the code field.
-                    have_btn = page.locator(
-                        'button:has-text("Already have a code"):visible, '
-                        'a:has-text("Already have a code"):visible'
-                    ).first
-                    if await have_btn.count() > 0:
-                        await have_btn.click()
-                        email_sent_at = time.time()
-                        await page.wait_for_timeout(2000)
-                        continue
-                elif security_email:
-                    try:
-                        from securing.utils.cookies.get_email_code import (
-                            get_email_code,
-                        )
+            if email_sent_at is None and not code_visible:
+                send_btn = page.locator(
+                    'button:has-text("Send a code"):visible, '
+                    'a:has-text("Send a code"):visible, '
+                    'button:has-text("Send code"):visible'
+                ).first
+                if await send_btn.count() > 0:
+                    await send_btn.click()
+                    email_sent_at = time.time()
+                    await page.wait_for_timeout(3000)
+                    continue
+                # Maybe "Already have a code?" reveals the code field.
+                have_btn = page.locator(
+                    'button:has-text("Already have a code"):visible, '
+                    'a:has-text("Already have a code"):visible'
+                ).first
+                if await have_btn.count() > 0:
+                    await have_btn.click()
+                    email_sent_at = time.time()
+                    await page.wait_for_timeout(2000)
+                    continue
+            elif email_sent_at is not None and code_visible and security_email:
+                try:
+                    from securing.utils.cookies.get_email_code import (
+                        get_email_code,
+                    )
 
-                        code = await get_email_code(
-                            security_email,
-                            timeout=60,
-                            since=email_sent_at,
-                        )
-                    except Exception:
-                        code = None
-                    if code:
-                        code_sel = None
-                        for sel in (
-                            'input[autocomplete="one-time-code"]:visible',
-                            'input[name="otc"]:visible',
-                            'input[id*="code" i]:visible',
-                            'input[aria-label*="code" i]:visible',
-                            'input[type="tel"]:visible',
-                            'input[type="text"]:visible',
-                        ):
-                            if await page.locator(sel).count() > 0:
-                                code_sel = sel
-                                break
-                        if code_sel:
-                            await page.locator(code_sel).first.fill(code)
-                            btn = page.locator(
-                                '#idSIButton9:visible, button[type="submit"]:visible, '
-                                'button:has-text("Next"):visible, '
-                                'button:has-text("Sign in"):visible, '
-                                'button:has-text("Verify"):visible'
-                            ).first
-                            if await btn.count() > 0:
-                                await btn.click()
-                            else:
-                                await page.keyboard.press("Enter")
-                            await page.wait_for_timeout(3500)
-                            email_sent_at = None
-                            continue
+                    code = await get_email_code(
+                        security_email,
+                        timeout=60,
+                        since=email_sent_at,
+                    )
+                except Exception:
+                    code = None
+                if code:
+                    code_sel = None
+                    for sel in (
+                        'input[autocomplete="one-time-code"]:visible',
+                        'input[name="otc"]:visible',
+                        'input[id*="code" i]:visible',
+                        'input[aria-label*="code" i]:visible',
+                        'input[type="tel"]:visible',
+                        'input[type="text"]:visible',
+                    ):
+                        if await page.locator(sel).count() > 0:
+                            code_sel = sel
+                            break
+                    if code_sel:
+                        await page.locator(code_sel).first.fill(code)
+                        btn = page.locator(
+                            '#idSIButton9:visible, button[type="submit"]:visible, '
+                            'button:has-text("Next"):visible, '
+                            'button:has-text("Sign in"):visible, '
+                            'button:has-text("Verify"):visible'
+                        ).first
+                        if await btn.count() > 0:
+                            await btn.click()
+                        else:
+                            await page.keyboard.press("Enter")
+                        await page.wait_for_timeout(3500)
+                        email_sent_at = None
+                        continue
         # Email step on a signed-out browser page
         if account_email and await page.locator("#usernameEntry").count() > 0:
             await page.fill("#usernameEntry", account_email)
@@ -839,4 +838,99 @@ async def browser_remove_app_access(
         result["error"] = str(exc)
         _progress(f"Privacy app access: check failed ({exc.__class__.__name__})")
         return result
+
+async def browser_warm_amc_session(
+    session,
+    *,
+    password: str | None = None,
+    totp_secret: str | None = None,
+    account_email: str | None = None,
+    security_email: str | None = None,
+) -> bool:
+    """Complete account.microsoft.com SSO in Chrome and sync cookies back.
+
+    When password login has no TOTP challenge (2FA requirement off), the
+    session lands on account.microsoft.com APIs without AMCSecAuth/AMCSecAuthJWT.
+    Running the OAuth/MFA step-up in a real browser finishes it and gives the
+    HTTP session the cookies get_amc() needs.
+    """
+    pw = browser = context = None
+    try:
+        print("[~] - Completing Microsoft account verification in browser…")
+        pw, browser, context, page = await _browser_page(session)
+        try:
+            await page.goto(
+                "https://account.microsoft.com/profile?lang=en-US",
+                wait_until="domcontentloaded",
+                timeout=60000,
+            )
+            await page.wait_for_timeout(2500)
+
+            async def _is_rate_limited() -> bool:
+                try:
+                    html = await page.content()
+                except Exception:
+                    return False
+                low = html.lower()
+                return (
+                    "80041002" in html
+                    or "too many repeated authentication attempts" in low
+                )
+
+            if await _is_rate_limited():
+                session._amc_auth_rate_limited = True
+                print(
+                    "[!] - Microsoft temporarily rate-limited sign-in attempts "
+                    "(80041002) — wait a few minutes."
+                )
+                return False
+
+            async def _amc_ready() -> bool:
+                url = (page.url or "").lower()
+                if "account.microsoft.com" not in url:
+                    return False
+                if "/auth/" in url:
+                    return False
+                try:
+                    body = (
+                        (await page.locator("body").inner_text()) or ""
+                    ).lower()
+                except Exception:
+                    return False
+                if "almost there" in body or "sign in to your microsoft account" in body:
+                    return False
+                return True
+
+            ok = await _handle_auth_pages(
+                page,
+                password=password,
+                totp_secret=totp_secret,
+                account_email=account_email,
+                security_email=security_email,
+                ready=_amc_ready,
+                timeout_s=60.0,
+            )
+            if await _is_rate_limited():
+                session._amc_auth_rate_limited = True
+                print(
+                    "[!] - Microsoft temporarily rate-limited sign-in attempts "
+                    "(80041002) — wait a few minutes."
+                )
+                return False
+            if not ok:
+                print("[X] - Browser account verification did not complete")
+                return False
+            try:
+                await page.wait_for_load_state("networkidle", timeout=5000)
+            except Exception:
+                pass
+            await page.wait_for_timeout(1500)
+            return True
+        finally:
+            if pw is not None:
+                await _close_browser(session, pw, browser, context)
+    except Exception as exc:
+        logger.warning("browser_warm_amc_session failed: %s", exc)
+        print(f"[X] - Browser account verification failed ({exc.__class__.__name__})")
+        return False
 
