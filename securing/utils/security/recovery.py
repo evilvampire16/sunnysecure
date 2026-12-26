@@ -787,29 +787,51 @@ async def recover(
     proxy_url = microsoft_proxy_url(session)
 
     # --- Primary: dona cloudscraper path (residential proxy, never VPS) ---
-    try:
-        print("[~] RecoverUser via cloudscraper (sticky residential proxy)")
-        cs_rc = await asyncio.to_thread(
-            _recover_cloudscraper_sync,
-            email,
-            recovery_code,
-            new_email,
-            new_password,
-            proxy_url,
-        )
-        if cs_rc:
-            return cs_rc
-        logging.warning(
-            "cloudscraper recover returned None for %s — falling back to httpx path",
-            email,
-        )
-    except RecoverError:
-        raise
-    except Exception:
-        logging.exception(
-            "cloudscraper recover crashed for %s — falling back to httpx path",
-            email,
-        )
+    # Transient proxy TLS/connect flakes used to drop straight to the httpx
+    # fallback, which historically returns Microsoft error 500 on RecoverUser.
+    # Retry the cloudscraper path first before falling back.
+    last_cs_exc: BaseException | None = None
+    for cs_attempt in range(1, 4):
+        try:
+            if cs_attempt == 1:
+                print("[~] RecoverUser via cloudscraper (sticky residential proxy)")
+            else:
+                print(
+                    f"[~] Retrying RecoverUser via cloudscraper "
+                    f"({cs_attempt}/3)…"
+                )
+            cs_rc = await asyncio.to_thread(
+                _recover_cloudscraper_sync,
+                email,
+                recovery_code,
+                new_email,
+                new_password,
+                proxy_url,
+            )
+            if cs_rc:
+                return cs_rc
+            logging.warning(
+                "cloudscraper recover returned None for %s (attempt %s)",
+                email,
+                cs_attempt,
+            )
+        except RecoverError:
+            raise
+        except Exception as exc:
+            last_cs_exc = exc
+            logging.exception(
+                "cloudscraper recover crashed for %s (attempt %s/3)",
+                email,
+                cs_attempt,
+            )
+        if cs_attempt < 3:
+            await asyncio.sleep(1.5 * cs_attempt)
+
+    logging.warning(
+        "cloudscraper recover failed after retries for %s%s — falling back to httpx path",
+        email,
+        f" ({last_cs_exc.__class__.__name__})" if last_cs_exc else "",
+    )
 
     reset_url = (
         "https://account.live.com/ResetPassword.aspx"
