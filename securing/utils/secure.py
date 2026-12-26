@@ -287,9 +287,16 @@ def _proof_email(ms: dict, *, our_domain: str = "") -> str | None:
 
 def _can_read_inbox(email: str | None, our_domain: str) -> bool:
     val = _usable_email(email)
-    if not val or not our_domain:
+    if not val:
         return False
-    return val.lower().endswith(f"@{our_domain.lower().strip()}")
+    if our_domain and val.lower().endswith(f"@{our_domain.lower().strip()}"):
+        return True
+    try:
+        from securing.utils.cookies.get_email_code import has_otp_provider
+
+        return has_otp_provider(val)
+    except Exception:
+        return False
 
 
 def _password_unset(value: str | None) -> bool:
