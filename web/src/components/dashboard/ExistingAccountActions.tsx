@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   CircleCheck,
   CircleX,
@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { authHeaders } from "./context";
+import { notifyOtpPrompt, requestOtpNotificationPermission } from "@/lib/otpAlert";
 
 type Action =
   | "sync"
@@ -84,6 +85,7 @@ export function ExistingAccountActions({
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(
     null,
   );
+  const otpAlertedRef = useRef<string | null>(null);
 
   function finish(ok: boolean, message: string) {
     setResult({ ok, message });
@@ -115,6 +117,11 @@ export function ExistingAccountActions({
         if (Array.isArray(data.steps)) setSteps(data.steps);
         if (data.step) setCurrentStep(data.step);
         if (data.status === "otp_required") {
+          const alertKey = `${id}:${data.email || ""}`;
+          if (otpAlertedRef.current !== alertKey) {
+            otpAlertedRef.current = alertKey;
+            notifyOtpPrompt(data.email || undefined);
+          }
           setOtpEmail(data.email || "");
           setOtpRequired(true);
           return;
@@ -153,6 +160,7 @@ export function ExistingAccountActions({
       return;
     }
 
+    void requestOtpNotificationPermission();
     setBusy(action);
     setResult(null);
     setSteps([`Starting ${ACTION_TITLES[action].toLowerCase()}…`]);

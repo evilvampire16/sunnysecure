@@ -35,7 +35,7 @@ router = APIRouter()
 
 _FLOWS: dict[str, dict] = {}
 _FLOW_TTL_SECONDS = 3600
-_PRIMARY_ALIAS_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}[a-z0-9]$")
+_PRIMARY_ALIAS_RE = re.compile(r"^[a-z][a-z0-9._-]{0,62}[a-z0-9]$")
 
 
 def _normalize_primary_alias(raw: str | None) -> str | None:
@@ -50,7 +50,7 @@ def _normalize_primary_alias(raw: str | None) -> str | None:
     if not _PRIMARY_ALIAS_RE.fullmatch(value):
         raise HTTPException(
             400,
-            "Invalid primary alias. Use 2-64 characters: letters, numbers, dots, hyphens, underscores; start/end with letter or number.",
+            "Invalid primary alias. Use 2-64 characters: letters, numbers, dots, hyphens, underscores; must start with a letter and end with a letter or number.",
         )
     return value
 

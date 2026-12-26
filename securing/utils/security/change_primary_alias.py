@@ -1056,6 +1056,9 @@ async def change_primary_alias(
                 )
                 if added:
                     print(f"[+] - Alias added via browser ({full})")
+                elif getattr(session, "_alias_invalid", None):
+                    print(f"[X] - Primary alias invalid: {session._alias_invalid}")
+                    return False
                 elif not getattr(session, "_alias_add_rate_limited", False):
                     # One retry with a fresh manage canary
                     _, canary2, emails2 = await _get_manage(session)

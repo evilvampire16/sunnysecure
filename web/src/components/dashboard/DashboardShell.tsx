@@ -2,6 +2,7 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Loader2, XCircle } from "lucide-react";
 import { toast } from "sonner";
+import { notifyOtpPrompt } from "@/lib/otpAlert";
 import { useAuth } from "@/lib/auth";
 import {
   ActiveFlowContext,
@@ -50,6 +51,7 @@ export function DashboardShell({ tab }: { tab: Tab }) {
     loadStoredFlow,
   );
   const [cancellingFlow, setCancellingFlow] = useState(false);
+  const otpAlertedRef = useRef<Set<string>>(new Set());
   const tabRef = useRef(tab);
   tabRef.current = tab;
 
@@ -140,6 +142,10 @@ export function DashboardShell({ tab }: { tab: Tab }) {
             addNotification("Secure failed", detail);
           }
           return;
+        }
+        if (data.status === "otp_required" && !otpAlertedRef.current.has(flowId)) {
+          otpAlertedRef.current.add(flowId);
+          notifyOtpPrompt(data.email || undefined);
         }
         setActiveFlowState((prev) =>
           prev && prev.flowId === flowId

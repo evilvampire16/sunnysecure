@@ -1,4 +1,4 @@
-import { useState, useContext, useEffect, useRef, type ReactNode } from "react";
+import { useState, useContext, useEffect, useRef, type ReactNode, type CSSProperties } from "react";
 import {
   KeyRound,
   Fingerprint,
@@ -24,6 +24,7 @@ import {
 import { toast } from "sonner";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { NotificationContext, authHeaders, useActiveFlow, type ActiveFlow } from "./context";
+import { notifyOtpPrompt, requestOtpNotificationPermission } from "@/lib/otpAlert";
 import { SimpleSelect } from "@/components/ui/select";
 
 type Method =
@@ -522,6 +523,7 @@ function SecureForm({
   const mountedRef = useRef(true);
   const lastPolledRef = useRef<string | null>(null);
   const stoppedFlowRef = useRef<string | null>(null);
+  const otpAlertedRef = useRef<string | null>(null);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -696,6 +698,11 @@ function SecureForm({
         if (data.credentials) patch.credentials = data.credentials;
         updateActiveFlow(patch);
         if (data.status === "otp_required") {
+          const alertKey = `${id}:${data.email || ""}`;
+          if (otpAlertedRef.current !== alertKey) {
+            otpAlertedRef.current = alertKey;
+            notifyOtpPrompt(data.email || undefined);
+          }
           setOtpEmail(data.email || "");
           setOtpRequired(true);
           setLoading(false);
@@ -740,6 +747,13 @@ function SecureForm({
     if (activeFlow.credentials) setEarlyCreds(activeFlow.credentials);
     setOtpEmail(activeFlow.otpEmail || "");
     setOtpRequired(activeFlow.status === "otp_required");
+    if (
+      activeFlow.status === "otp_required" &&
+      otpAlertedRef.current !== `${activeFlow.flowId}:${activeFlow.otpEmail || ""}`
+    ) {
+      otpAlertedRef.current = `${activeFlow.flowId}:${activeFlow.otpEmail || ""}`;
+      notifyOtpPrompt(activeFlow.otpEmail);
+    }
     setLoading(activeFlow.status === "pending");
     if (
       (activeFlow.status === "pending" ||
@@ -794,6 +808,7 @@ function SecureForm({
       setResult({ ok: false, message: "Select a secured account first." });
       return;
     }
+    void requestOtpNotificationPermission();
     setLoading(true);
     setResult(null);
     setOtpRequired(false);
@@ -1235,11 +1250,19 @@ function SecureForm({
                         {passMode === "manual" && (
                           <div className="relative">
                             <input
-                              type={showManualPassword ? "text" : "password"}
+                              type="text"
                               name="new-password"
-                              autoComplete="new-password"
+                              autoComplete="off"
+                              spellCheck={false}
                               data-lpignore="true"
                               data-1p-ignore
+                              style={
+                                {
+                                  WebkitTextSecurity: showManualPassword
+                                    ? "none"
+                                    : "disc",
+                                } as CSSProperties
+                              }
                               value={manualPassword}
                               onChange={(e) =>
                                 setManualPassword(e.target.value)
@@ -1326,11 +1349,17 @@ function SecureForm({
                         Password
                       </label>
                       <input
-                        type="password"
+                        type="text"
                         name="ms-password"
-                        autoComplete="current-password"
+                        autoComplete="off"
+                        spellCheck={false}
                         data-lpignore="true"
                         data-1p-ignore
+                        style={
+                          {
+                            WebkitTextSecurity: "disc",
+                          } as CSSProperties
+                        }
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="123456"
@@ -1383,11 +1412,19 @@ function SecureForm({
                       </label>
                       <div className="relative">
                         <input
-                          type={showManualPassword ? "text" : "password"}
+                          type="text"
                           name="current-password"
-                          autoComplete="current-password"
+                          autoComplete="off"
+                          spellCheck={false}
                           data-lpignore="true"
                           data-1p-ignore
+                          style={
+                            {
+                              WebkitTextSecurity: showManualPassword
+                                ? "none"
+                                : "disc",
+                            } as CSSProperties
+                          }
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="Current Microsoft password"

@@ -523,6 +523,16 @@ async def browser_add_alias(
                     errs = []
                 err_text = " ".join(e.strip() for e in errs if e and e.strip())
                 if err_text:
+                    if "needs to start with a letter" in err_text.lower():
+                        session._alias_invalid = (
+                            "Primary alias must start with a letter and end "
+                            "with a letter or number."
+                        )
+                        print(
+                            "[X] - Browser alias add rejected: alias must "
+                            "start with a letter"
+                        )
+                        return False
                     if "already an alias" in err_text.lower():
                         if await _manage_has_alias(page, full):
                             print(

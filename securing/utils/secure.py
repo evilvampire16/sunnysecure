@@ -1048,6 +1048,16 @@ async def secure(
                         account_info["microsoft"]["primary_alias_replaced"] = True
                         _progress(f"Primary alias changed: {primaryEmail}@outlook.com")
                         break
+                    if getattr(session, "_alias_invalid", None):
+                        print(
+                            f"[X] - Primary alias invalid: "
+                            f"{session._alias_invalid}"
+                        )
+                        _progress(
+                            f"Primary alias invalid — "
+                            f"{session._alias_invalid}"
+                        )
+                        break
                     if getattr(session, "_alias_add_rate_limited", False):
                         print(
                             "[!] - Primary alias blocked: Microsoft alias-add "
